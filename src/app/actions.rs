@@ -334,9 +334,11 @@ impl App {
             self.road_types.show_type(&rel);
         }
         // OPENMAPPER_PLAN=1: the plan's window open (screenshots)
-        // K-openMapper: OPENMAPPER_LINEMAP=<folder>: every line's map (both pages) into it
+        // K-openMapper: OPENMAPPER_LINEMAP=<folder>: every line's map (both pages) into it, or
+        // only the line OPENMAPPER_ROUTES names
         if let Some(f) = std::env::var_os("OPENMAPPER_LINEMAP") {
-            self.export_line_map_into(Some(PathBuf::from(f)), true, true, true);
+            let each = self.ed.route_line.is_none();
+            self.export_line_map_into(Some(PathBuf::from(f)), true, true, each);
         }
         // (OPENMAPPER_PLAN=<zoom>: looked at that closely, the page's middle in view)
         if let Some(v) = std::env::var_os("OPENMAPPER_PLAN") {
@@ -1864,15 +1866,15 @@ impl App {
         let title = tr("Export a line map", "Экспорт схемы маршрута");
         let line = self.ed.route_line.clone();
         // (where to: a folder for a page a line, else the file's name)
+        let base = match &line {
+            Some(l) => format!("{name} {} {}", tr("line", "маршрут"), crate::plan::line_map::file_part(l)),
+            None => format!("{name} {}", tr("lines", "маршруты")),
+        };
         let target = if let Some(f) = folder {
-            Some((f, None))
+            Some((if each { f } else { f.join(&base) }, None))
         } else if each {
             rfd::FileDialog::new().set_title(title).pick_folder().map(|f| (f, None))
         } else {
-            let base = match &line {
-                Some(l) => format!("{name} {} {}", tr("line", "маршрут"), crate::plan::line_map::file_part(l)),
-                None => format!("{name} {}", tr("lines", "маршруты")),
-            };
             rfd::FileDialog::new().add_filter("SVG", &["svg"]).set_file_name(format!("{base}.svg")).set_title(title).save_file().map(|f| (f.with_extension(""), Some(())))
         };
         let Some((to, _)) = target else { return };

@@ -570,3 +570,18 @@ pub fn lanes_way(net: &Network, lanes: &[usize], ends: Option<(f64, f64)>) -> Ve
     }
     out
 }
+
+/// K-openMapper: the way trip `trip` drives, to draw: along the track it names - its `[trip]`
+/// block's first line, as maps made in OMSI 2's editor name it (a trip "333 (to X)" on track
+/// "333-2"), else the track of its own name: the lanes the game drives, whole - and found
+/// along the roads between its stops when it names no track the map has.
+pub fn trip_route(net: &Network, tt: &super::Timetable, trip: &omsi_timetable::Trip, order: &[TileKey], positions: &[Option<DVec3>], left_hand: bool) -> Route {
+    let named = Some(trip.display_name.trim()).filter(|n| !n.is_empty()).and_then(|n| tt.track(n)).or_else(|| tt.track(&trip.name));
+    if let Some(track) = named {
+        let lanes: Vec<usize> = super::way::lanes_of_track(net, &track.entries, order).into_iter().flatten().collect();
+        if lanes.len() >= 2 {
+            return super::way::along(net, &lanes, positions, left_hand);
+        }
+    }
+    super::way::of_trip(net, tt, &trip.name, order, positions, left_hand)
+}

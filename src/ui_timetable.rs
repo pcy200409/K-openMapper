@@ -389,7 +389,7 @@ impl TimetableUi {
                         let name = self.stops.iter().find(|s| s.id == *id).map(|s| s.name.clone()).filter(|n| !n.trim().is_empty()).or_else(|| tt.stop_name(*id).map(str::to_string)).or_else(|| own.clone()).unwrap_or_else(|| format!("#{id}"));
                         stops.push((*id, p, name.replace('@', " ")));
                     }
-                    let way = if pos.len() >= 2 || tt.by_hand(&name) { crate::timetable::way::of_trip(net, tt, &name, &doc.order, &pos, doc.global.left_hand_traffic).way(net) } else { Vec::new() };
+                    let way = route::trip_route(net, tt, trip, &doc.order, &pos, doc.global.left_hand_traffic).way(net);
                     self.drawn.insert(k.clone(), Drawn { stations, net_key: self.net_key, way, stops });
                 }
                 let d = &self.drawn[&k];
