@@ -64,7 +64,7 @@ impl Painter<'_> {
                 }
             }
             Item::Text { at, size, text, anchor, angle, bold, fill, halo } => {
-                let Some(font) = crate::osm_map::font() else { return };
+                let Some(font) = text_font(text) else { return };
                 let Some((path, w)) = crate::osm_map::text_path(font, text, *size as f32) else { return };
                 let dx = match anchor {
                     Anchor::Start => 0.0,
@@ -165,4 +165,24 @@ mod tests {
         let bytes = png(&sc, 96.0).unwrap();
         assert_eq!(&bytes[1..4], b"PNG");
     }
+}
+
+/// K-openMapper: the font a text is written in: the editor's own, or for a text with letters
+/// it has not (Korean stop and street names) the system's Korean font, else they were left out
+/// of the PNG.
+fn text_font(text: &str) -> Option<&'static ab_glyph::FontRef<'static>> {
+    use ab_glyph::Font;
+    use std::sync::OnceLock;
+    let main = crate::osm_map::font()?;
+    if text.chars().all(|c| c.is_whitespace() || main.glyph_id(c).0 != 0) {
+        return Some(main);
+    }
+    static KO: OnceLock<Option<ab_glyph::FontRef<'static>>> = OnceLock::new();
+    KO.get_or_init(|| {
+        let (data, index) = crate::sysfont::find(crate::i18n::Lang::Ko)?;
+        let data: &'static [u8] = Box::leak(data.into_boxed_slice());
+        ab_glyph::FontRef::try_from_slice_and_index(data, index).ok()
+    })
+    .as_ref()
+    .or(Some(main))
 }

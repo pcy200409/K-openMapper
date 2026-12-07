@@ -6020,3 +6020,7 @@ Edit junction nodes…	교차로 노드 편집…
 Select tool · drag a blue node on the map or click to edit.	선택 도구 · 지도에서 파란 노드를 드래그하거나 클릭하여 편집하세요.
 Cannot find all attached roads	연결된 도로를 모두 찾을 수 없습니다
 Drag the square at the road end to move the connection without turning it. Drag the circle to turn.	도로 끝의 사각형을 드래그하면 방향을 유지한 채 연결 지점을 이동할 수 있습니다. 회전하려면 원을 드래그하세요.
+Lines on the map	노선 표시
+Which lines	표시할 노선
+All lines	모든 노선
+Lines drawn	그릴 노선
