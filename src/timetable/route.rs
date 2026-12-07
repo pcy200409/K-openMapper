@@ -480,3 +480,93 @@ fn back(net: &Network, r: &mut Route, cands: &[Vec<(StopOn, f64)>], best: &[Vec<
     }
     r.legs = legs;
 }
+
+// K-openMapper: the lines drawn on the map (View > Lines on the map) and in the plan.
+
+/// A trip's stops: its `[station_typ2]` IDCodes, or an older file's `[station]` blocks (the
+/// stop's IDCode on the first line, its name on the third), with the name such a block gives.
+pub fn trip_stations(trip: &omsi_timetable::Trip) -> Vec<(i64, Option<String>)> {
+    if trip.stations.is_empty() {
+        trip.stations_legacy.iter().filter_map(|s| Some((s.first()?.trim().parse().ok()?, s.get(2).map(|n| n.trim().to_string())))).collect()
+    } else {
+        trip.stations.iter().map(|id| (*id, None)).collect()
+    }
+}
+
+impl Route {
+    /// The route's line in the world as a bus drives it, to draw: as [`Route::polyline`], but
+    /// a change to the lane beside eases across as an S (also between lanes laid as splines
+    /// of their own), not a step or an N back and forth.
+    pub fn way(&self, net: &Network) -> Vec<DVec3> {
+        if self.by_hand {
+            return self.polyline(net);
+        }
+        match (self.stops.first(), self.stops.last()) {
+            (Some(a), Some(b)) if a.0 <= b.0 => lanes_way(net, &self.lanes[a.0..=b.0], Some((a.1.along, b.1.along))),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The line along lanes (`ends`: where on the first and the last it starts and stops). A lane
+/// changed off at its start is not driven, and a change to the lane beside is drawn as a bus
+/// takes it: an S easing across over the metres after it, not a step (nor, where a track
+/// names both lanes whole, an N back and forth).
+pub fn lanes_way(net: &Network, lanes: &[usize], ends: Option<(f64, f64)>) -> Vec<DVec3> {
+    let n = lanes.len();
+    let mut out: Vec<DVec3> = Vec::new();
+    let mut carry: Option<f64> = None;
+    for (i, &l) in lanes.iter().enumerate() {
+        let lane = &net.lanes[l];
+        if lane.pts.len() < 2 {
+            continue;
+        }
+        let first = ends.map(|e| e.0).filter(|_| i == 0);
+        if i + 1 < n && lane.side.contains(&lanes[i + 1]) {
+            carry = carry.or(first);
+            continue;
+        }
+        // (the next lane starting beside this one, short of its end: a change of lanes laid as
+        // splines of their own - the way leaves this lane there, not at its end, else it ran
+        // on to the end and back, an N)
+        let leave = lanes.get(i + 1).map(|&m| &net.lanes[m]).filter(|next| next.pts.len() >= 2).and_then(|next| {
+            let (along, off, _) = lane.project(next.pts[0].truncate());
+            let here = (lane.point_at((along + 1.0).min(lane.length())) - lane.point_at((along - 1.0).max(0.0))).truncate().normalize_or_zero();
+            let there = (next.pts[1] - next.pts[0]).truncate().normalize_or_zero();
+            (off > 0.3 && off < 8.0 && along < lane.length() - 2.0 && here.dot(there) > 0.9).then_some(along)
+        });
+        let s0 = carry.or(first).unwrap_or(0.0).clamp(0.0, lane.length());
+        if leave.is_some_and(|a| a <= s0 + 1.0) {
+            carry = carry.or(first);
+            continue;
+        }
+        carry = None;
+        let s1 = leave.or(ends.map(|e| e.1).filter(|_| i + 1 == n)).unwrap_or(lane.length()).clamp(s0, lane.length());
+        let start = lane.point_at(s0);
+        // a step sideways from where the last lane ended: eased in along this one
+        let shift = out.last().map(|p| *p - start).filter(|d| {
+            let g = d.truncate().length();
+            g > 0.3 && g < 12.0
+        });
+        let span = shift.map(|d| (d.truncate().length() * 7.0).clamp(10.0, 40.0).min((s1 - s0) * 0.8)).unwrap_or(0.0);
+        let mut at: Vec<f64> = vec![s0];
+        if span > 1.0 {
+            let steps = (span / 1.5).ceil() as usize;
+            at.extend((1..=steps).map(|k| s0 + span * k as f64 / steps as f64));
+        }
+        let from = s0 + span;
+        at.extend(lane.along.iter().copied().filter(|a| *a > from && *a < s1));
+        at.push(s1);
+        for s in at {
+            let mut p = lane.point_at(s);
+            if let (Some(d), true) = (shift, span > 1.0) {
+                let t = ((s - s0) / span).clamp(0.0, 1.0);
+                p += d * (1.0 - t * t * (3.0 - 2.0 * t));
+            }
+            if out.last().is_none_or(|q| (*q - p).length() > 1e-3) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}

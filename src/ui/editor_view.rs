@@ -221,6 +221,22 @@ pub(super) fn menu_bar(root: &mut egui::Ui, st: &mut UiState, ed: &mut Editor, c
                 check(ui, &mut ed.show_technical, icons::labelled(icon, tr("What the game does not show", "То, чего не видно в игре")));
                 check(ui, &mut ed.show_lanes, icons::labelled(Icon::Route, tr("AI lanes", "Полосы ИИ")));
                 check(ui, &mut ed.show_names, icons::labelled(Icon::Label, tr("Names of stops and start points", "Названия остановок и точек старта")));
+                // K-openMapper: the lines on the map, all or one
+                check(ui, &mut ed.show_routes, icons::labelled(Icon::Route, tr("Lines on the map", "Маршруты на карте")));
+                let lines: Vec<String> = ed.doc.as_ref().map(|d| d.timetable.lines.iter().map(|l| l.name.clone()).collect()).unwrap_or_default();
+                if ed.show_routes && lines.len() > 1 {
+                    ui.menu_button(icons::labelled(Icon::Route, tr("Which lines", "Какие маршруты")), |ui| {
+                        if radio(ui, ed.route_line.is_none(), tr("All lines", "Все маршруты")).clicked() {
+                            ed.route_line = None;
+                        }
+                        for l in lines {
+                            let on = ed.route_line.as_ref().is_some_and(|x| x.eq_ignore_ascii_case(&l));
+                            if radio(ui, on, l.clone()).clicked() {
+                                ed.route_line = Some(l);
+                            }
+                        }
+                    });
+                }
                 crate::ui_contours::view_menu(ui, &mut ed.contours);
                 ui.menu_button(icons::labelled(Icon::Layers, tr("Show", "Показывать")), |ui| {
                     // (what is hidden cannot be clicked either: handy in a dense town)
