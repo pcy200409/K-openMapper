@@ -1,5 +1,5 @@
 > [!NOTE]
-> **K-openMapper**는 [openMapper](https://github.com/openOMSI-org/openMapper)(openOMSI 맵 편집기)에
+> **K-openMapper**는 [openMapper](https://github.com/turbo-devv/openMapper)(openOMSI 맵 편집기)에
 > 한국어 사용자용 수정을 얹은 **비공식 독립 포크**입니다. 공식 프로젝트와 관계없으며, 이 빌드의 문제는
 > [K-openMapper 이슈](https://github.com/pcy200409/K-openMapper/issues)로 알려 주세요.
 > 내려받기: [K-openMapper 릴리스](https://github.com/pcy200409/K-openMapper/releases/latest) ·
