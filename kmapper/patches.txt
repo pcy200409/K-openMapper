@@ -2,4 +2,3 @@
 # `branding` is always first. Add a new patch branch here to keep it.
 branding
 patch/korean-line-map
-patch/ground-layers
