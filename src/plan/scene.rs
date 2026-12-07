@@ -414,7 +414,7 @@ fn furniture(sc: &mut Scene, st: &PlanStyle, key: &[(String, Rgba)], title_size:
             entries.push((l.name().into(), item));
         }
         for (name, c) in key {
-            entries.push((format!("{} {name}", tr("Line", "Линия")), Item::Path { rings: vec![vec![DVec2::new(0.0, size * 0.5), DVec2::new(size * 2.2, size * 0.5)]], closed: false, paint: Some(Paint::line(*c, size * 0.45)) }));
+            entries.push((format!("{} {name}", super::line_map::line_word()), Item::Path { rings: vec![vec![DVec2::new(0.0, size * 0.5), DVec2::new(size * 2.2, size * 0.5)]], closed: false, paint: Some(Paint::line(*c, size * 0.45)) }));
         }
         if !entries.is_empty() {
             // (in columns of at most 14 rows, in the frame's lower left corner)

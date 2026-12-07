@@ -10,6 +10,8 @@
 
 pub mod gather;
 pub mod geom;
+// K-openMapper: a page of one line (File > Export a line map)
+pub mod line_map;
 mod names;
 pub mod raster;
 pub mod scene;

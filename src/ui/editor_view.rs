@@ -140,6 +140,27 @@ pub(super) fn menu_bar(root: &mut egui::Ui, st: &mut UiState, ed: &mut Editor, c
                 if menu_item(ui, Icon::UploadFile, tr("Export a plan of the map…", "Экспорт плана карты…"), "", true) {
                     actions.push(Action::ExportPlan);
                 }
+                // K-openMapper: a line's own map
+                ui.menu_button(icons::labelled(Icon::Route, tr("Export a line map", "Экспорт схемы маршрута")), |ui| {
+                    let (mut ground, mut plain) = (!st.line_map_no_ground, !st.line_map_no_plain);
+                    check(ui, &mut ground, tr("Over the map's roads", "Поверх дорог карты"));
+                    check(ui, &mut plain, tr("The lines and stops alone", "Только маршруты и остановки"));
+                    (st.line_map_no_ground, st.line_map_no_plain) = (!ground, !plain);
+                    check(ui, &mut st.line_map_each, tr("Every line on a page of its own", "Каждый маршрут на своей странице"));
+                    let which = if st.line_map_each {
+                        tr("SVG and PNG of every line, into a folder", "SVG и PNG каждого маршрута в папку").to_string()
+                    } else {
+                        match &ed.route_line {
+                            Some(l) => format!("{} {l}", tr("SVG and PNG of line", "SVG и PNG маршрута")),
+                            None => tr("SVG and PNG of all the lines; one line: View > Which lines", "SVG и PNG всех маршрутов; один маршрут: Вид > Какие маршруты").to_string(),
+                        }
+                    };
+                    ui.label(egui::RichText::new(which).small().weak());
+                    if ui.add_enabled(ground || plain, egui::Button::new(tr("Export…", "Экспорт…"))).clicked() {
+                        actions.push(Action::ExportLineMap { background: ground, plain, each: st.line_map_each });
+                        ui.close();
+                    }
+                });
                 if menu_item(ui, Icon::Import, tr("Import assets…", "Импорт ассетов…"), "", true) {
                     actions.push(Action::Import);
                 }
