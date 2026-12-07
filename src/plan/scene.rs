@@ -285,6 +285,10 @@ pub fn compose(d: &PlanData, st: &PlanStyle, area: &Area) -> Scene {
     if ls.on {
         let mut items = Vec::new();
         for (i, (name, ways)) in d.lines.iter().enumerate() {
+            // (K-openMapper: a line left out keeps the others' colours as they were)
+            if !st.line_shown(name) {
+                continue;
+            }
             let c = st.line_colour(i);
             let rings: Vec<Vec<DVec2>> = ways.iter().filter(|w| w.len() >= 2 && in_view(w)).map(|w| page_line(w)).collect();
             if !rings.is_empty() {
