@@ -368,6 +368,9 @@ pub struct PlanStyle {
     pub casing: bool,
     /// The colours the lines take in turn.
     pub line_colours: Vec<Rgba>,
+    /// K-openMapper: the lines left out of the plan (their names; none: all are drawn).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_lines: Vec<String>,
     pub font: Font,
     pub bold_names: bool,
     /// Labels that would cover one already written are left out.
@@ -407,6 +410,11 @@ impl PlanStyle {
 
     pub fn on(&self, l: Layer) -> bool {
         self.get(l).on
+    }
+
+    /// K-openMapper: is line `name` drawn?
+    pub fn line_shown(&self, name: &str) -> bool {
+        !self.hidden_lines.iter().any(|h| h.eq_ignore_ascii_case(name))
     }
 
     /// The colour of the `i`-th line.
@@ -462,6 +470,7 @@ pub fn detailed() -> PlanStyle {
         ],
         casing: true,
         line_colours: lines(),
+        hidden_lines: Vec::new(),
         font: Font::Sans,
         bold_names: false,
         declutter: true,

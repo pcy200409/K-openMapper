@@ -5487,3 +5487,7 @@ no arm of a junction made by openMapper here	여기에는 openMapper가 만든 �
 The arm under the cursor:	커서 아래 진입로:
 automatic, from the main road	자동, 주도로에 따름
 Point at a junction's arm: the tile of what it has now gets a tick	교차로 진입로를 가리키면 지금 설정된 타일에 체크가 표시됩니다
+Lines on the map	노선 표시
+Which lines	표시할 노선
+All lines	모든 노선
+Lines drawn	그릴 노선
