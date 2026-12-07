@@ -186,3 +186,21 @@ fn text_font(text: &str) -> Option<&'static ab_glyph::FontRef<'static>> {
     .as_ref()
     .or(Some(main))
 }
+
+#[cfg(test)]
+mod korean_tests {
+    use ab_glyph::Font;
+
+    #[test]
+    fn korean_names_are_written_in_a_font_that_has_them() {
+        // (only where the system has a Korean font: a build machine may have none)
+        if crate::sysfont::find(crate::i18n::Lang::Ko).is_none() {
+            return;
+        }
+        let f = super::text_font("시청 앞 정류장").unwrap();
+        assert!("시청앞정류장".chars().all(|c| f.glyph_id(c).0 != 0));
+        assert!(crate::osm_map::text_path(f, "시청 앞 정류장", 12.0).is_some_and(|(_, w)| w > 30.0));
+        // (a text the editor's own font has stays in it)
+        assert!(std::ptr::eq(super::text_font("Hauptbahnhof").unwrap(), crate::osm_map::font().unwrap()));
+    }
+}
