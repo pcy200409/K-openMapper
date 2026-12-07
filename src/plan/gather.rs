@@ -250,15 +250,15 @@ fn line_ways(doc: &Document, roots: &[PathBuf]) -> Vec<(String, Vec<Vec<DVec2>>)
     let mut out = Vec::new();
     for line in &tt.lines {
         let mut ways: Vec<Vec<DVec2>> = Vec::new();
-        // (K-openMapper: also a trip of an older file's `[station]` blocks, and a change of
-        // lanes drawn as an S as a bus takes it)
+        // (K-openMapper: also a trip of an older file's `[station]` blocks, along the track it
+        // names, and a change of lanes drawn as an S as a bus takes it)
         for trip in tt.trips.iter().filter(|t| t.line.eq_ignore_ascii_case(&line.name)) {
             let ids = crate::timetable::route::trip_stations(trip);
             if ids.len() < 2 {
                 continue;
             }
             let pos: Vec<Option<DVec3>> = ids.iter().map(|(id, _)| crate::timetable::stop_world(doc, &mut files, *id)).collect();
-            let r = crate::timetable::way::of_trip(&net, tt, &trip.name, &doc.order, &pos, doc.global.left_hand_traffic);
+            let r = crate::timetable::route::trip_route(&net, tt, trip, &doc.order, &pos, doc.global.left_hand_traffic);
             let pts: Vec<DVec2> = r.way(&net).iter().map(|p| p.truncate()).collect();
             let pts = geom::simplify_line(&pts, 0.25);
             // (the trips of a line mostly run the same way: each drawn once)

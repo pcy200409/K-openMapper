@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use glam::DVec2;
 
-use super::scene::{self, Area, Scene};
+use super::scene::{self, Area, Item, Scene};
 use super::style::{self, Background, Layer, Orientation, Paper, PlanStyle, Rgba};
 use super::PlanData;
 use crate::i18n::tr;
@@ -49,7 +49,53 @@ pub fn scene(d: &PlanData, line: Option<&str>, over_roads: bool) -> Option<Scene
     // (a little round the way, more for a short line)
     let size = (hi - lo).max_element();
     let pad = DVec2::splat((size * 0.08).max(80.0));
-    Some(scene::compose(&d, &st, &Area::Rect(lo - pad, hi + pad)))
+    let (mut lo, hi) = (lo - pad, hi + pad);
+    // (the key stands in the frame's lower left corner: where the line runs under it, the
+    // area grows that way by the key's size, until the line is clear of it)
+    let mut sc = scene::compose(&d, &st, &Area::Rect(lo, hi));
+    for _ in 0..4 {
+        let Some(key) = layer_box(&sc, Layer::Legend) else { break };
+        let under = sc.layers.iter().filter(|l| l.id == Layer::Lines.id()).flat_map(|l| l.items.iter()).any(|it| match it {
+            Item::Path { rings, .. } => rings.iter().any(|r| r.windows(2).any(|s| seg_in_box(s[0], s[1], key))),
+            _ => false,
+        });
+        if !under {
+            break;
+        }
+        // (page millimetres to metres: the key's width to the left or its height below,
+        // whichever is less, and a little more)
+        let (kw, kh) = ((key.1.x - key.0.x) / sc.k, (key.1.y - key.0.y) / sc.k);
+        if kw * (hi.y - lo.y) < kh * (hi.x - lo.x) {
+            lo.x -= kw * 1.1;
+        } else {
+            lo.y -= kh * 1.1;
+        }
+        sc = scene::compose(&d, &st, &Area::Rect(lo, hi));
+    }
+    Some(sc)
+}
+
+/// The box round a layer's shapes on the page (mm).
+fn layer_box(sc: &Scene, l: Layer) -> Option<(DVec2, DVec2)> {
+    let mut pts = Vec::new();
+    for it in sc.layers.iter().filter(|x| x.id == l.id()).flat_map(|x| x.items.iter()) {
+        match it {
+            Item::Path { rings, .. } => pts.extend(rings.iter().flatten().copied()),
+            Item::Circle { c, r, .. } => pts.extend([*c - DVec2::splat(*r), *c + DVec2::splat(*r)]),
+            Item::Text { at, .. } => pts.push(*at),
+        }
+    }
+    let first = *pts.first()?;
+    Some(pts.iter().fold((first, first), |(a, b), p| (a.min(*p), b.max(*p))))
+}
+
+/// Does the segment pass through the box? (Sampled: a line's width is far more than a step.)
+fn seg_in_box(a: DVec2, b: DVec2, bx: (DVec2, DVec2)) -> bool {
+    let n = ((b - a).length() / 0.5).ceil().max(1.0) as usize;
+    (0..=n).any(|i| {
+        let p = a + (b - a) * (i as f64 / n as f64);
+        p.x >= bx.0.x && p.x <= bx.1.x && p.y >= bx.0.y && p.y <= bx.1.y
+    })
 }
 
 /// The style of a line map without the map: the lines, their stops and their names, the key,
@@ -133,6 +179,20 @@ mod tests {
         // every line on one page
         let all = scene(&d, None, true).unwrap();
         assert_eq!(all.layers.iter().find(|l| l.id == Layer::Lines.id()).unwrap().items.len(), 2);
+    }
+
+    #[test]
+    fn the_key_does_not_cover_the_line() {
+        // a line running into the lower left corner, where the key stands
+        let mut d = sample();
+        d.lines = vec![("5".into(), vec![vec![DVec2::new(10.0, 10.0), DVec2::new(290.0, 290.0)]])];
+        let sc = scene(&d, Some("5"), true).unwrap();
+        let key = layer_box(&sc, Layer::Legend).unwrap();
+        let lines = sc.layers.iter().find(|l| l.id == Layer::Lines.id()).unwrap();
+        assert!(!lines.items.iter().any(|it| match it {
+            Item::Path { rings, .. } => rings.iter().any(|r| r.windows(2).any(|s| seg_in_box(s[0], s[1], key))),
+            _ => false,
+        }));
     }
 
     #[test]
