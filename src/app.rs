@@ -343,6 +343,11 @@ impl App {
             app.ui.help_open = true;
             app.ui.settings_tab = 3;
         }
+        // K-openMapper: OPENMAPPER_ROUTES=all|<line>: the lines drawn on the map from the start
+        if let Ok(l) = std::env::var("OPENMAPPER_ROUTES") {
+            app.ed.show_routes = true;
+            app.ed.route_line = Some(l).filter(|l| !l.is_empty() && l != "all");
+        }
         app
     }
 

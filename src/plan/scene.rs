@@ -285,6 +285,10 @@ pub fn compose(d: &PlanData, st: &PlanStyle, area: &Area) -> Scene {
     if ls.on {
         let mut items = Vec::new();
         for (i, (name, ways)) in d.lines.iter().enumerate() {
+            // (K-openMapper: a line left out keeps the others' colours as they were)
+            if !st.line_shown(name) {
+                continue;
+            }
             let c = st.line_colour(i);
             let rings: Vec<Vec<DVec2>> = ways.iter().filter(|w| w.len() >= 2 && in_view(w)).map(|w| page_line(w)).collect();
             if !rings.is_empty() {
@@ -410,7 +414,7 @@ fn furniture(sc: &mut Scene, st: &PlanStyle, key: &[(String, Rgba)], title_size:
             entries.push((l.name().into(), item));
         }
         for (name, c) in key {
-            entries.push((format!("{} {name}", tr("Line", "Линия")), Item::Path { rings: vec![vec![DVec2::new(0.0, size * 0.5), DVec2::new(size * 2.2, size * 0.5)]], closed: false, paint: Some(Paint::line(*c, size * 0.45)) }));
+            entries.push((format!("{} {name}", super::line_map::line_word()), Item::Path { rings: vec![vec![DVec2::new(0.0, size * 0.5), DVec2::new(size * 2.2, size * 0.5)]], closed: false, paint: Some(Paint::line(*c, size * 0.45)) }));
         }
         if !entries.is_empty() {
             // (in columns of at most 14 rows, in the frame's lower left corner)

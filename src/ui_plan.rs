@@ -520,6 +520,27 @@ impl PlanWindow {
                 colour(ui, c, &hint);
             }
         });
+        // K-openMapper: which lines the plan draws
+        if names.len() > 1 {
+            ui.add_space(4.0);
+            ui.label(tr("Lines drawn", "Рисуемые маршруты"));
+            ui.horizontal_wrapped(|ui| {
+                for name in &names {
+                    let mut on = s.line_shown(name);
+                    if check(ui, &mut on, name.as_str()).changed() {
+                        s.hidden_lines.retain(|h| !h.eq_ignore_ascii_case(name));
+                        if !on {
+                            s.hidden_lines.push(name.clone());
+                        }
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.small_button(tr("All lines", "Все маршруты")).clicked() {
+                    s.hidden_lines.clear();
+                }
+            });
+        }
         if ui.small_button(icons::labelled(Icon::Restart, tr("Default colours", "Цвета по умолчанию"))).on_hover_text(tr("Give the lines the twenty colours they start with", "Вернуть линиям двадцать исходных цветов")).clicked() {
             s.line_colours = style::LINE_COLOURS.iter().map(|c| Rgba::rgb(*c)).collect();
         }

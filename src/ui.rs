@@ -235,6 +235,10 @@ pub enum Action {
     Export,
     /// A plan of the map as an SVG picture.
     ExportPlan,
+    /// K-openMapper: line maps as SVG and PNG pictures: over the map's roads, the lines alone,
+    /// or both; of the line chosen in View > Which lines (all on one page when none is), or
+    /// of every line on a page of its own.
+    ExportLineMap { background: bool, plain: bool, each: bool },
     /// Do it without asking about unsaved changes.
     Force(Box<Action>),
     /// Save, then do it; nothing more if the save fails.
@@ -296,6 +300,11 @@ pub struct UiState {
     pub groups: crate::ui_toolbox::Toolbox,
     /// The window of the map's earlier versions (backups of its saves).
     pub versions_open: bool,
+    /// K-openMapper: File > Export a line map leaves out the page over the map's roads, or
+    /// the one of the lines alone; makes a page for every line.
+    pub line_map_no_ground: bool,
+    pub line_map_no_plain: bool,
+    pub line_map_each: bool,
     /// File > History and branches.
     pub vcs: crate::ui_vcs::VcsWindow,
     /// The window of the edits made (undo and redo by a click).
@@ -383,6 +392,9 @@ impl Default for UiState {
             find: Default::default(),
             groups: Default::default(),
             versions_open: false,
+            line_map_no_ground: false,
+            line_map_no_plain: false,
+            line_map_each: false,
             vcs: Default::default(),
             history_open: false,
             favourites: Vec::new(),

@@ -5487,3 +5487,18 @@ no arm of a junction made by openMapper here	여기에는 openMapper가 만든 �
 The arm under the cursor:	커서 아래 진입로:
 automatic, from the main road	자동, 주도로에 따름
 Point at a junction's arm: the tile of what it has now gets a tick	교차로 진입로를 가리키면 지금 설정된 타일에 체크가 표시됩니다
+Lines on the map	노선 표시
+Which lines	표시할 노선
+All lines	모든 노선
+Lines drawn	그릴 노선
+Export a line map	노선도 내보내기
+Over the map's roads	지도 도로망 위에
+The lines and stops alone	노선과 정류장만
+Every line on a page of its own	노선마다 한 장씩
+SVG and PNG of every line, into a folder	노선마다 SVG와 PNG를 폴더에 저장
+SVG and PNG of line	SVG와 PNG로 저장, 노선
+SVG and PNG of all the lines; one line: View > Which lines	모든 노선을 SVG와 PNG로 저장, 노선 하나만은 보기 > 표시할 노선
+ (lines alone)	 (노선만)
+Line map saved:	노선도 저장함:
+No line has a way to draw: give the lines' trips their stops in the Lines window	그릴 경로가 있는 노선이 없습니다. 노선 창에서 운행(trip)에 정류장을 넣어 주세요
+lines	노선도

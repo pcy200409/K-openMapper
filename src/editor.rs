@@ -844,6 +844,11 @@ pub struct Editor {
     pub show_lanes: bool,
     /// The names of bus stops and start points float over them in the view.
     pub show_names: bool,
+    /// K-openMapper: the map's lines are drawn in the view: their ways and stops (View >
+    /// Lines on the map).
+    pub show_routes: bool,
+    /// K-openMapper: only this line is drawn (else all of them).
+    pub route_line: Option<String>,
     /// Contour lines over the terrain (View > Contour lines).
     pub contours: crate::contours::Contours,
     /// A window picks things on the map (the Lines window its stops): a click only notes
@@ -1065,6 +1070,8 @@ impl Default for Editor {
             view_marks: Default::default(),
             show_lanes: false,
             show_names: true,
+            show_routes: false,
+            route_line: None,
             contours: Default::default(),
             pick_mode: false,
             picked: None,

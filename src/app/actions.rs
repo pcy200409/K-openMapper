@@ -334,6 +334,12 @@ impl App {
             self.road_types.show_type(&rel);
         }
         // OPENMAPPER_PLAN=1: the plan's window open (screenshots)
+        // K-openMapper: OPENMAPPER_LINEMAP=<folder>: every line's map (both pages) into it, or
+        // only the line OPENMAPPER_ROUTES names
+        if let Some(f) = std::env::var_os("OPENMAPPER_LINEMAP") {
+            let each = self.ed.route_line.is_none();
+            self.export_line_map_into(Some(PathBuf::from(f)), true, true, each);
+        }
         // (OPENMAPPER_PLAN=<zoom>: looked at that closely, the page's middle in view)
         if let Some(v) = std::env::var_os("OPENMAPPER_PLAN") {
             self.ui.plan.show();
@@ -1277,6 +1283,7 @@ impl App {
                     self.ui.plan.show();
                 }
             }
+            Action::ExportLineMap { background, plain, each } => self.export_line_map(background, plain, each),
             Action::MergeTiles => {
                 if let Some(r) = &self.roots {
                     self.ui.merge.show(install::list_maps(r));
@@ -1840,6 +1847,64 @@ impl App {
                     self.ed.paint_layer = doc.global.ground_textures.len() - 1;
                     self.ed.set_tool(Tool::Paint);
                 }
+            }
+        }
+    }
+}
+
+impl App {
+    /// K-openMapper: File > Export a line map: the line chosen in View > Which lines (all of
+    /// them on one page when none is), or every line on a page of its own into a folder.
+    fn export_line_map(&mut self, background: bool, plain: bool, each: bool) {
+        self.export_line_map_into(None, background, plain, each);
+    }
+
+    /// (`folder`: there without asking, a page a line: checks)
+    fn export_line_map_into(&mut self, folder: Option<PathBuf>, background: bool, plain: bool, each: bool) {
+        let (Some(doc), Some(r)) = (&self.ed.doc, &self.roots) else { return };
+        let name = doc.dir.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "map".into());
+        let title = tr("Export a line map", "Экспорт схемы маршрута");
+        let line = self.ed.route_line.clone();
+        // (where to: a folder for a page a line, else the file's name)
+        let base = match &line {
+            Some(l) => format!("{name} {} {}", tr("line", "маршрут"), crate::plan::line_map::file_part(l)),
+            None => format!("{name} {}", tr("lines", "маршруты")),
+        };
+        let target = if let Some(f) = folder {
+            Some((if each { f } else { f.join(&base) }, None))
+        } else if each {
+            rfd::FileDialog::new().set_title(title).pick_folder().map(|f| (f, None))
+        } else {
+            rfd::FileDialog::new().add_filter("SVG", &["svg"]).set_file_name(format!("{base}.svg")).set_title(title).save_file().map(|f| (f.with_extension(""), Some(())))
+        };
+        let Some((to, _)) = target else { return };
+        let roots = vec![r.content.clone(), r.omsi.clone()];
+        let t0 = Instant::now();
+        let data = crate::plan::gather::build(&crate::plan::gather::Input::of(doc, &roots), &|_| {});
+        log::info!("line map: the plan's shapes in {:.1} s", t0.elapsed().as_secs_f64());
+        let mut written = Vec::new();
+        let mut failed = None;
+        if each {
+            for (l, _) in data.lines.iter().filter(|(_, w)| w.iter().any(|w| w.len() >= 2)) {
+                let stem = to.join(format!("{name} {} {}", tr("line", "маршрут"), crate::plan::line_map::file_part(l)));
+                match crate::plan::line_map::write(&data, Some(l), &stem, background, plain) {
+                    Ok(w) => written.extend(w),
+                    Err(e) => failed = Some(e),
+                }
+            }
+        } else {
+            match crate::plan::line_map::write(&data, line.as_deref(), &to, background, plain) {
+                Ok(w) => written.extend(w),
+                Err(e) => failed = Some(e),
+            }
+        }
+        match failed {
+            Some(e) => self.ed.error(e),
+            None if written.is_empty() => self.ed.error(tr("No line has a way to draw: give the lines' trips their stops in the Lines window", "Ни у одного маршрута нет пути: задайте рейсам остановки в окне маршрутов")),
+            None => {
+                let n = written.len() / if background && plain { 4 } else { 2 };
+                self.ed.toast(format!("{} {} ({n})", tr("Line map saved:", "Схема сохранена:"), to.display()));
+                crate::app::reveal(&written[0]);
             }
         }
     }
