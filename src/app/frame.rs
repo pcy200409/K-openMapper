@@ -348,6 +348,9 @@ impl App {
                     self.cj.paint_nodes(&ctx, &self.ed, &self.cam, self.view, self.mouse.pos);
                 }
                 crate::ui_edit::paint_names(&ctx, &self.ed, &self.lib, &self.cam, self.view);
+                if self.ed.show_routes {
+                    self.tt.paint_route_stops(&ctx, &self.cam, self.view);
+                }
                 if let (Some(sel), Some(doc), Some(a)) = (self.ed.path_numbers.filter(|s| self.ed.selected == Some(*s)), self.ed.doc.as_ref(), self.assets.as_mut()) {
                     crate::ui_edit::paint_path_numbers(&ctx, &crate::lanes::of_one(doc, a, sel), &self.cam, self.view);
                 }
@@ -575,6 +578,7 @@ impl App {
                 let t_x = Instant::now();
                 let mut extras = self.ed.extras(&self.cam, assets);
                 self.tt.overlay(&self.ed, &self.cam, &mut extras);
+                self.tt.routes_overlay(&self.ed, self.roots.as_ref(), &self.cam, &mut extras);
                 self.cj.overlay(&self.cam, &mut extras);
                 extras.signal_preview = self.crossing.preview();
                 g.renderer.profile.add("extras", crate::render::profile::ms(t_x));
@@ -871,7 +875,9 @@ impl App {
         }
         // the changes kept every few minutes (not in the middle of an edit, nor while an
         // earlier session's autosave is still offered: there is one, it would be written over)
-        let editing = self.mouse.left || self.ed.history.is_open() || self.recover.is_some() || self.chrono.in_session();
+        // (K-openMapper: a screenshot run keeps none: it would be offered to the person's own
+        // next session)
+        let editing = self.mouse.left || self.ed.history.is_open() || self.recover.is_some() || self.chrono.in_session() || self.shot.is_some();
         self.autosave.tick(self.ed.doc.as_ref(), self.roots.as_ref().map(|r| r.content.as_path()), editing);
         // what other programs changed in the map's files read in (not in multiplayer as a
         // guest: that map is the host's)
