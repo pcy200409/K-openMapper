@@ -328,8 +328,11 @@ impl Editor {
         for a in self.pending_arms.remove(&id).unwrap_or_default() {
             if doc.spline(a.key, a.id).is_some() && !arms.iter().any(|x| x.id == a.id && x.at_end == a.at_end) {
                 arms.push(a);
+            } else {
+                log::debug!("junction {id}: pending arm {} not taken (there: {})", a.id, doc.spline(a.key, a.id).is_some());
             }
         }
+        log::debug!("junction {id} made again with arms {:?}", arms.iter().map(|a| a.id).collect::<Vec<_>>());
         let mut opts = self.pending_options.remove(&id).unwrap_or_else(|| crate::junction::Options::read(&omsi_cfg::resolve_path(&content, &o.file)));
         // (a turning lane asked for or given up: its road cut back for the plate's approach, or
         // carried on again)

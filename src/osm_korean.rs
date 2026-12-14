@@ -36,11 +36,13 @@ pub fn road_type(rank: u8, lanes: u8, oneway: bool, town: bool) -> String {
     if rank >= 4 || (rank == 3 && !town) {
         return ALLEY.to_string();
     }
-    if rank == 3 {
-        return format!("{URBAN}2lane(1+1)_path(3m).sli");
-    }
+    // (one way first: a street of the town's lesser kind one way, as 중앙로480번길, was
+    // built with a lane each way)
     if oneway {
         return format!("{URBAN}2lane(2[oneway])_path(3m).sli");
+    }
+    if rank == 3 {
+        return format!("{URBAN}2lane(1+1)_path(3m).sli");
     }
     let lanes = match lanes {
         0 => match rank {
@@ -425,7 +427,8 @@ pub fn roads_along(roads: &[crate::osm::Road], along: &Along, within: f64) -> Ve
                 continue;
             }
             let j = (i..pts.len()).find(|&j| !pts[j].1).unwrap_or(pts.len());
-            if pts[j - 1].2 - pts[i].2 >= 15.0 {
+            // (a short road kept when the route runs along all of it: a link between two)
+            if pts[j - 1].2 - pts[i].2 >= 15.0 || (i == 0 && j == pts.len() && run > 3.0) {
                 let mut points: Vec<DVec2> = vec![pts[i].0];
                 // (the road's own points within, and the part's ends)
                 for p in r.points.iter() {
@@ -533,6 +536,7 @@ mod tests {
         assert!(road_type(0, 6, false, true).ends_with("6lane(3+3)_path(4m).sli"));
         assert!(road_type(0, 10, false, true).ends_with("8lane(4+4)_path(5m).sli"));
         assert!(road_type(0, 3, true, true).contains("oneway"));
+        assert!(road_type(3, 0, true, true).contains("oneway"), "a lesser street one way");
         let town = Towns::new(&(0..12).map(|i| DVec2::new(i as f64 * 8.0, 20.0)).collect::<Vec<_>>());
         assert!(town.at(DVec2::new(50.0, 50.0)) && !town.at(DVec2::new(900.0, 900.0)));
         assert!(Towns::new(&[]).at(DVec2::new(900.0, 900.0)));
