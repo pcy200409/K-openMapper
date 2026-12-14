@@ -6045,3 +6045,7 @@ Only the roads the buses go along (the rest of the streets left out), and the bu
 OpenStreetMap's routes	OpenStreetMap 노선
 Routes file…	노선 파일…
 The bus routes' lines (GeoJSON)	버스 노선 선(GeoJSON)
+Road ends out of plates	판 밖으로 도로 끝 빼기
+Loose road ends joined	남은 도로 끝 잇기
+Places left empty	비워 둘 자리
+a place asked to be left empty	비워 두라고 한 자리
