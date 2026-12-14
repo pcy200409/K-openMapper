@@ -930,7 +930,7 @@ impl Server {
                 "tram" => crate::osm::Class::Tram,
                 _ => crate::osm::Class::Service,
             };
-            let road = crate::osm::Road { class, oneway: false, points: pts.clone() };
+            let road = crate::osm::Road { class, oneway: false, points: pts.clone(), rank: 3, lanes: 0 };
             let keep = std::mem::replace(&mut self.ed.osm_keep_overlaps, a.bool("keep_overlaps").unwrap_or(true));
             let (n, j) = self.ed.build_osm(&mut self.assets, &[road], &[(class, rel.clone())], None);
             self.ed.osm_keep_overlaps = keep;

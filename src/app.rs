@@ -399,6 +399,10 @@ impl App {
         if self.shot.is_some() {
             attrs = attrs.with_window_level(winit::window::WindowLevel::AlwaysOnTop).with_active(false);
         }
+        // OPENMAPPER_WINDOW_AT=x,y: the window opened there (a check run on the second screen, out of the way)
+        if let Some(v) = std::env::var("OPENMAPPER_WINDOW_AT").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse::<i32>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 2) {
+            attrs = attrs.with_position(winit::dpi::PhysicalPosition::new(v[0], v[1]));
+        }
         crate::logging::stage("creating the window");
         let window = Arc::new(el.create_window(attrs)?);
         crate::logging::stage("starting the graphics card");

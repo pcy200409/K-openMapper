@@ -529,12 +529,15 @@ impl Editor {
 
     /// Buildings from OpenStreetMap: each outline filled with the model of `pool` whose
     /// ground plan comes nearest (a random one of those about as near), its front to the
-    /// nearest road within 40 m; an outline no model fits, or one on a road, is left out.
-    /// One undo step; how many were put.
-    pub fn place_osm_buildings(&mut self, assets: &mut Assets, outlines: &[(Vec<DVec2>, f64, bool)], pool: &[String]) -> usize {
+    /// nearest road within 40 m; one on a road is left out. One undo step; how many were
+    /// put, and the outlines (on the map's tiles) no model fits.
+    /// `strict`: only a model that fits well ([`crate::osm_buildings::misfit_strict`]).
+    pub fn place_osm_buildings(&mut self, assets: &mut Assets, outlines: &[crate::osm_buildings::Outline], pool: &[String], strict: bool) -> (usize, Vec<crate::osm_buildings::Outline>) {
         // the pool's models (their ground plans)
         let t0 = Instant::now();
         let mut sizes: Vec<(String, f64, f64, DVec2, f64)> = Vec::new();
+        // (strictly: what kind of building each model is, from its name; no building left out)
+        let pool: Vec<String> = if strict { pool.iter().filter(|r| crate::osm_korean::model_kind(r) != crate::osm_korean::ModelKind::NoBuilding).cloned().collect() } else { pool.to_vec() };
         let mut waiting: Vec<&String> = pool.iter().collect();
         while !waiting.is_empty() && t0.elapsed().as_secs() < 60 {
             assets.poll();
@@ -553,10 +556,7 @@ impl Editor {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
-        let Some(doc) = self.doc.as_ref() else { return 0 };
-        if sizes.is_empty() {
-            return 0;
-        }
+        let Some(doc) = self.doc.as_ref() else { return (0, Vec::new()) };
         // the roads, every 2 m with their heading and half width, in 20 m cells
         let cell = |p: DVec2| ((p.x / 20.0).floor() as i64, (p.y / 20.0).floor() as i64);
         let mut roads_at: std::collections::HashMap<(i64, i64), Vec<(DVec2, f64, f64)>> = Default::default();
@@ -573,8 +573,107 @@ impl Editor {
                     let q = c.point_at(at).truncate();
                     roads_at.entry(cell(q)).or_default().push((q, c.heading_at(at), m.half_width as f64));
                 }
+                // (on past each end as far again as the road is wide: where a junction's plate
+                // or the next road goes on)
+                let hw = m.half_width as f64;
+                for (at, back) in [(0.0, -1.0), (sp.length, 1.0)] {
+                    let (q, h) = (c.point_at(at).truncate(), c.heading_at(at));
+                    let mut s = 2.0;
+                    while s <= hw * 2.0 {
+                        let p = q + roads::dir(h) * back * s;
+                        roads_at.entry(cell(p)).or_default().push((p, h, hw));
+                        s += 2.0;
+                    }
+                }
             }
         }
+        // (and off the stops: a stop with its shelter, 6 m round it)
+        for (k, t) in &doc.tiles {
+            for o in t.tile.objects.iter().filter(|o| o.flag == 7 && o.extra.len() >= 4) {
+                let p = tile_origin(*k) + DVec2::new(o.pos[0], o.pos[1]);
+                roads_at.entry(cell(p)).or_default().push((p, o.rot[0], 6.0));
+            }
+        }
+        // the ground the junctions' plates cover (flat objects with lanes of their own), as
+        // they are: each triangle of their meshes on the map, in 20 m cells
+        let mut plates: std::collections::HashMap<(i64, i64), Vec<[DVec2; 3]>> = Default::default();
+        {
+            let flat: Vec<(TileKey, MapObject)> = doc.tiles.iter().flat_map(|(k, t)| t.tile.objects.iter().map(move |o| (*k, o.clone()))).collect();
+            let t1 = Instant::now();
+            for (k, o) in &flat {
+                while assets.object(&o.file).is_none() && !assets.object_failed(&o.file) && t1.elapsed().as_secs() < 20 {
+                    assets.poll();
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let Some(m) = assets.object(&o.file) else { continue };
+                if m.paths.is_empty() || m.hi.z - m.lo.z > 2.0 || m.tree.is_some() {
+                    continue;
+                }
+                let world = doc.object_world(*k, o, m.abs_height);
+                let mx = crate::render::object_matrix(DVec3::ZERO, o.rot);
+                for part in &m.parts {
+                    let w: Vec<DVec2> = part.mesh.positions.iter().map(|v| world.truncate() + mx.transform_point3(*v).as_dvec3().truncate()).collect();
+                    for t in part.mesh.indices.chunks_exact(3) {
+                        let tri = [w[t[0] as usize], w[t[1] as usize], w[t[2] as usize]];
+                        let (lo, hi) = (tri[0].min(tri[1]).min(tri[2]), tri[0].max(tri[1]).max(tri[2]));
+                        for x in cell(lo).0..=cell(hi).0 {
+                            for y in cell(lo).1..=cell(hi).1 {
+                                plates.entry((x, y)).or_default().push(tri);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let on_plate = |p: DVec2| -> bool {
+            let inside = |t: &[DVec2; 3]| {
+                let s = |a: DVec2, b: DVec2| (b - a).perp_dot(p - a);
+                let (d1, d2, d3) = (s(t[0], t[1]), s(t[1], t[2]), s(t[2], t[0]));
+                !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+            };
+            plates.get(&cell(p)).is_some_and(|v| v.iter().any(inside))
+        };
+        // how far a point reaches into a road, its roadway and pavements with half a metre more
+        // (or onto a junction's plate, with half a metre more)
+        let into_road = |p: DVec2| -> f64 {
+            if [DVec2::ZERO, DVec2::X * 0.5, -DVec2::X * 0.5, DVec2::Y * 0.5, -DVec2::Y * 0.5].iter().any(|d| on_plate(p + *d)) {
+                return 0.5;
+            }
+            let (cx, cy) = cell(p);
+            let mut worst = f64::MIN;
+            for x in cx - 2..=cx + 2 {
+                for y in cy - 2..=cy + 2 {
+                    for q in roads_at.get(&(x, y)).into_iter().flatten() {
+                        worst = worst.max(q.2 + 0.5 - (q.0 - p).length());
+                    }
+                }
+            }
+            worst
+        };
+        // a ground plan's edges and inside, every 2 m
+        let fill = |corners: &[DVec2]| -> Vec<DVec2> {
+            let mut v = Vec::new();
+            for i in 0..corners.len() {
+                let (a, b) = (corners[i], corners[(i + 1) % corners.len()]);
+                let n = ((b - a).length() / 2.0).ceil().max(1.0) as usize;
+                v.extend((0..n).map(|k| a + (b - a) * (k as f64 / n as f64)));
+            }
+            v.push(corners.iter().copied().sum::<DVec2>() / corners.len().max(1) as f64);
+            v
+        };
+        let rect = |c: DVec2, h: f64, w: f64, d: f64| -> Vec<DVec2> {
+            let (x, y) = (roads::right(h) * (w * 0.5), roads::dir(h) * (d * 0.5));
+            let mut v = fill(&[c - x - y, c + x - y, c + x + y, c - x + y]);
+            // (and a grid within, for a large one)
+            let (nx, ny) = ((w / 4.0).floor() as i32, (d / 4.0).floor() as i32);
+            for i in 1..nx.max(1) {
+                for k in 1..ny.max(1) {
+                    v.push(c - x - y + x * (2.0 * i as f64 / nx as f64) + y * (2.0 * k as f64 / ny as f64));
+                }
+            }
+            v
+        };
+        let clear_of_roads = |pts: &[DVec2]| pts.iter().all(|p| into_road(*p) <= 0.0);
         let nearest = |p: DVec2, within: f64| -> Option<(DVec2, f64, f64)> {
             let (cx, cy) = cell(p);
             let r = (within / 20.0).ceil() as i64;
@@ -593,7 +692,11 @@ impl Editor {
         };
         self.history.begin(tr("Buildings from OpenStreetMap", "Здания из OpenStreetMap"));
         let mut n = 0;
-        for (poly, height, known) in outlines {
+        let mut unfit = Vec::new();
+        // (each model's pictures looked for once)
+        let mut textured: std::collections::HashMap<String, bool> = Default::default();
+        for b in outlines {
+            let (poly, height, known) = (&b.poly, &b.height, &b.known);
             if poly.len() < 4 {
                 continue;
             }
@@ -610,10 +713,47 @@ impl Editor {
                 None => crate::osm_buildings::own_heading(poly),
             };
             let (c, w, d) = crate::osm_buildings::footprint(poly, heading);
-            let fits: Vec<(f64, &(String, f64, f64, DVec2, f64))> = sizes.iter().filter_map(|m| crate::osm_buildings::misfit((m.1, m.2, m.4), (w, d, *height), *known).map(|e| (e, m))).collect();
-            let Some(best) = fits.iter().map(|f| f.0).min_by(|a, b| a.total_cmp(b)) else { continue };
-            let near: Vec<_> = fits.iter().filter(|f| f.0 <= best + 0.12).collect();
+            let fit = if strict { crate::osm_buildings::misfit_strict } else { crate::osm_buildings::misfit };
+            // (strictly, a model of the building's own kind: flats for flats, shops for shops)
+            let kind = |m: &(String, f64, f64, DVec2, f64)| if strict { crate::osm_korean::suits(b.style, crate::osm_korean::model_kind(&m.0), m.4) } else { Some(0.0) };
+            let fits: Vec<(f64, &(String, f64, f64, DVec2, f64))> = sizes.iter().filter_map(|m| Some((fit((m.1, m.2, m.4), (w, d, *height), *known)? + kind(m)?, m))).collect();
+            // (no model, or none that keeps off the roads: built from its outline, unless that
+            // reaches into a road too: then none at all)
+            let to_outline = |unfit: &mut Vec<crate::osm_buildings::Outline>| {
+                if clear_of_roads(&fill(poly)) && self.doc.as_ref().is_some_and(|d| d.tiles.contains_key(&tile_of(c0))) {
+                    unfit.push(b.clone());
+                }
+            };
+            // (strictly, none whose pictures are not all there: it would stand white in the game)
+            let mut fits = fits;
+            let near: Vec<_> = loop {
+                let Some(best) = fits.iter().map(|f| f.0).min_by(|a, b| a.total_cmp(b)) else { break Vec::new() };
+                let near: Vec<_> = fits.iter().filter(|f| f.0 <= best + 0.12).cloned().collect();
+                let whole: Vec<_> = near.iter().filter(|f| !strict || *textured.entry(f.1 .0.clone()).or_insert_with(|| {
+                    let roots = assets.roots();
+                    let Some(path) = roots.iter().map(|r| omsi_cfg::resolve_path(r, &f.1 .0)).find(|p| omsi_cfg::vfs::is_file(p)) else { return false };
+                    let missing = crate::check::missing_textures(&path, false, &roots);
+                    if !missing.is_empty() {
+                        log::info!("osm: {} left out, its pictures missing: {}", f.1 .0, missing.join(", "));
+                    }
+                    missing.is_empty()
+                })).cloned().collect();
+                if !whole.is_empty() {
+                    break whole;
+                }
+                fits.retain(|f| f.0 > best + 0.12);
+            };
+            if near.is_empty() {
+                to_outline(&mut unfit);
+                continue;
+            }
             let pick = near[(self.plant_rng.next() * near.len() as f64) as usize % near.len()].1;
+            // (kept off the roads: moved back from the nearest up to 4 m)
+            let away = nearest(c0, 40.0).map(|q| (c0 - q.0).normalize_or_zero()).filter(|v| *v != DVec2::ZERO).unwrap_or(-roads::dir(heading));
+            let Some(c) = (0..=8).map(|k| c + away * (k as f64 * 0.5)).find(|c| clear_of_roads(&rect(*c, heading, pick.1, pick.2))) else {
+                to_outline(&mut unfit);
+                continue;
+            };
             // (the model's own middle on the outline's)
             let at = c - roads::right(heading) * pick.3.x - roads::dir(heading) * pick.3.y;
             let k = tile_of(at);
@@ -636,13 +776,15 @@ impl Editor {
             self.history.touch_global(self.doc.as_ref().unwrap());
             self.history.commit();
         }
-        n
+        (n, unfit)
     }
 
     /// Stops put down where OpenStreetMap has them (`(where, name)`), each at the kerb of
     /// the lane nearest to it as a stop placed by hand stands; one with no lane within 25 m,
     /// or a stop the map has within 10 m, is left out. One undo step; how many were put.
-    pub fn place_osm_stops(&mut self, assets: &mut Assets, stops: &[(DVec2, String)], rel: &str) -> usize {
+    /// `dress`: what stands with each stop (model, right of it, ahead of it, turned by), the
+    /// Korean shelter and road marking.
+    pub fn place_osm_stops(&mut self, assets: &mut Assets, stops: &[(DVec2, String)], rel: &str, dress: &[(&str, f64, f64, f64)]) -> usize {
         let Some(doc) = self.doc.as_ref() else { return 0 };
         // where the map's stops stand (the ones put here count too)
         let mut stood: Vec<DVec2> = doc.tiles.iter().flat_map(|(k, t)| t.tile.objects.iter().filter(|o| o.extra.len() >= 4 && o.flag == 7).map(move |o| tile_origin(*k) + DVec2::new(o.pos[0], o.pos[1]))).collect();
@@ -657,6 +799,15 @@ impl Editor {
             if stood.iter().any(|s| (*s - at).length() < 10.0) {
                 continue;
             }
+            // (each standing on what is there, the footway or the road, not on the ground
+            // brought under it)
+            let lift = |ed: &Self, assets: &mut Assets, p: DVec2| -> f64 {
+                let Some(doc) = ed.doc.as_ref() else { return 0.0 };
+                let g = doc.ground(p);
+                ed.surface_hit(assets, DVec3::new(p.x, p.y, g + 30.0), DVec3::NEG_Z, Some(DVec3::new(p.x, p.y, g))).map(|h| (h.z - g).clamp(0.0, 3.0)).unwrap_or(0.0)
+            };
+            let at_z = lift(self, assets, at);
+            let dress_z: Vec<f64> = dress.iter().map(|(_, right, ahead, _)| lift(self, assets, at + roads::right(flow) * *right + roads::dir(flow) * *ahead)).collect();
             let k = tile_of(at);
             let Some(doc) = self.doc.as_mut() else { break };
             if !doc.tiles.contains_key(&k) {
@@ -666,10 +817,25 @@ impl Editor {
             let id = doc.new_id();
             let org = tile_origin(k);
             let label = if name.trim().is_empty() { tr("Stop", "Остановка").to_string() } else { name.trim().to_string() };
-            let o = MapObject { file: rel.to_string(), id, pos: [at.x - org.x, at.y - org.y, 0.0], rot: [flow, 0.0, 0.0], extra: crate::stops::StopSettings::new_strings(&label, Default::default()), flag: 7, ..Default::default() };
+            let o = MapObject { file: rel.to_string(), id, pos: [at.x - org.x, at.y - org.y, at_z], rot: [flow, 0.0, 0.0], extra: crate::stops::StopSettings::new_strings(&label, Default::default()), flag: 7, ..Default::default() };
             let t = doc.tiles.get_mut(&k).unwrap();
             t.tile.objects.push(o);
             t.touch_content();
+            // (its shelter and road marking beside it)
+            for ((file, right, ahead, turn), z) in dress.iter().zip(&dress_z) {
+                let p = at + roads::right(flow) * *right + roads::dir(flow) * *ahead;
+                let kd = tile_of(p);
+                if !doc.tiles.contains_key(&kd) {
+                    continue;
+                }
+                self.history.touch_tile(doc, kd);
+                let id = doc.new_id();
+                let od = tile_origin(kd);
+                let o = MapObject { file: file.to_string(), id, pos: [p.x - od.x, p.y - od.y, *z], rot: [roads::norm_deg(flow + turn), 0.0, 0.0], ..Default::default() };
+                let t = doc.tiles.get_mut(&kd).unwrap();
+                t.tile.objects.push(o);
+                t.touch_content();
+            }
             stood.push(at);
             n += 1;
         }

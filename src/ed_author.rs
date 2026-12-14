@@ -474,6 +474,11 @@ impl Editor {
             for o in &t.tile.objects {
                 let Some(m) = assets.object(&o.file) else { continue };
                 let flat = m.hi.z - m.lo.z < 1.5;
+                // (one standing on the ground goes down with it: the ground can never be
+                // brought under it, only chased down)
+                if !m.abs_height {
+                    continue;
+                }
                 if !(m.surface || (!m.paths.is_empty() && flat)) {
                     continue;
                 }
@@ -601,7 +606,8 @@ impl Editor {
         let mut moved = 0;
         for ((gx, gy), z) in cap {
             let Some(old) = crate::editor::world_sample(doc, gx, gy, n) else { continue };
-            if (old as f64) > z {
+            // (a hair over, from the sample kept as f32, is under already)
+            if (old as f64) > z + 0.005 {
                 crate::editor::set_world_sample(doc, hist, gx, gy, n, z as f32);
                 moved += 1;
             }
