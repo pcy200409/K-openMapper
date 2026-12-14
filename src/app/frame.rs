@@ -496,9 +496,11 @@ impl App {
             self.ed.osm_korean = b.korean;
             self.ed.osm_town = b.town.clone();
             self.ed.osm_tunnels = b.tunnels.clone();
+            self.ed.osm_empty = b.empty.clone();
             self.ed.osm_left_empty.clear();
             let (roads, junctions) = self.ed.build_osm(assets, &b.roads, &b.types, b.oneway_type.as_deref());
             self.ed.osm_korean = false;
+            self.ed.osm_empty.clear();
             let left_empty = std::mem::take(&mut self.ed.osm_left_empty);
             if let (Some((areas, islands, depth)), Some(doc)) = (&b.water, self.ed.doc.as_mut()) {
                 crate::osm_water::apply(doc, &mut self.ed.history, areas, islands, *depth);

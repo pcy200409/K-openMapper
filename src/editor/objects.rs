@@ -693,6 +693,8 @@ impl Editor {
         self.history.begin(tr("Buildings from OpenStreetMap", "Здания из OpenStreetMap"));
         let mut n = 0;
         let mut unfit = Vec::new();
+        // (each model's pictures looked for once)
+        let mut textured: std::collections::HashMap<String, bool> = Default::default();
         for b in outlines {
             let (poly, height, known) = (&b.poly, &b.height, &b.known);
             if poly.len() < 4 {
@@ -722,11 +724,29 @@ impl Editor {
                     unfit.push(b.clone());
                 }
             };
-            let Some(best) = fits.iter().map(|f| f.0).min_by(|a, b| a.total_cmp(b)) else {
+            // (strictly, none whose pictures are not all there: it would stand white in the game)
+            let mut fits = fits;
+            let near: Vec<_> = loop {
+                let Some(best) = fits.iter().map(|f| f.0).min_by(|a, b| a.total_cmp(b)) else { break Vec::new() };
+                let near: Vec<_> = fits.iter().filter(|f| f.0 <= best + 0.12).cloned().collect();
+                let whole: Vec<_> = near.iter().filter(|f| !strict || *textured.entry(f.1 .0.clone()).or_insert_with(|| {
+                    let roots = assets.roots();
+                    let Some(path) = roots.iter().map(|r| omsi_cfg::resolve_path(r, &f.1 .0)).find(|p| omsi_cfg::vfs::is_file(p)) else { return false };
+                    let missing = crate::check::missing_textures(&path, false, &roots);
+                    if !missing.is_empty() {
+                        log::info!("osm: {} left out, its pictures missing: {}", f.1 .0, missing.join(", "));
+                    }
+                    missing.is_empty()
+                })).cloned().collect();
+                if !whole.is_empty() {
+                    break whole;
+                }
+                fits.retain(|f| f.0 > best + 0.12);
+            };
+            if near.is_empty() {
                 to_outline(&mut unfit);
                 continue;
-            };
-            let near: Vec<_> = fits.iter().filter(|f| f.0 <= best + 0.12).collect();
+            }
             let pick = near[(self.plant_rng.next() * near.len() as f64) as usize % near.len()].1;
             // (kept off the roads: moved back from the nearest up to 4 m)
             let away = nearest(c0, 40.0).map(|q| (c0 - q.0).normalize_or_zero()).filter(|v| *v != DVec2::ZERO).unwrap_or(-roads::dir(heading));

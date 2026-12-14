@@ -938,6 +938,7 @@ impl Editor {
             };
             // (the Korean way: the Korean Road Package's road for its lanes)
             let rel = if self.osm_korean && !track { crate::osm_korean::road_type(r.rank, r.lanes, r.oneway, towns.road(&r.points)) } else { rel };
+            log::debug!("osm road {:?} one way {} rank {} lanes {} from ({:.0}, {:.0}) to ({:.0}, {:.0}): {rel}", r.class, r.oneway, r.rank, r.lanes, r.points[0].x, r.points[0].y, r.points.last().map_or(0.0, |p| p.x), r.points.last().map_or(0.0, |p| p.y));
             let Some(model) = assets.spline(&rel) else { continue };
             let half = model.half_width as f64;
             let mut segs = crate::osm::segments(&r.points, r.class);
@@ -1151,6 +1152,48 @@ impl Editor {
                 self.history.commit();
             }
         }
+        // (the Korean way: road ends left loose round one place, heading for it, made one plate)
+        if self.osm_korean {
+            self.history.begin(tr("Loose road ends joined", "Свободные концы дорог соединены"));
+            let n = self.loose_ends_joined(assets);
+            if let Some(doc) = self.doc.as_mut() {
+                if n > 0 {
+                    self.history.commit();
+                    junctions += n;
+                    log::info!("osm: {n} junctions of road ends left loose");
+                } else {
+                    self.history.rollback(doc);
+                }
+            }
+        }
+        // (the places asked to be left empty: no plate there, its roads ending round it)
+        if self.osm_korean && !self.osm_empty.is_empty() {
+            self.history.begin(tr("Places left empty", "Оставленные пустыми места"));
+            let n = self.plates_out_of_empty();
+            if let Some(doc) = self.doc.as_mut() {
+                if n > 0 {
+                    self.history.commit();
+                    junctions = junctions.saturating_sub(n);
+                    log::info!("osm: {n} junction plates taken out of the places left empty");
+                } else {
+                    self.history.rollback(doc);
+                }
+            }
+        }
+        // (the Korean way: a road whose end lies under a junction's plate, one more arm than
+        // the plate could take, ends at the plate's edge: its footway no longer drawn over it)
+        if self.osm_korean {
+            self.history.begin(tr("Road ends out of plates", "Концы дорог из площадок"));
+            let n = self.ends_out_of_plates(assets);
+            if let Some(doc) = self.doc.as_mut() {
+                if n > 0 {
+                    self.history.commit();
+                    log::info!("osm: {n} road ends under a plate cut back to its edge");
+                } else {
+                    self.history.rollback(doc);
+                }
+            }
+        }
         // (the Korean way: no grass over any road, plate or footway: each road laid, plate made
         // and underpass dug brings the ground to itself, and the next one's blend can bring
         // it up again over what was laid before)
@@ -1311,6 +1354,7 @@ impl Editor {
                 let _ = doc.trim(x.0, x.1, x.2, chain_far_end(doc, x).map(|e| e.0).unwrap_or(0.0) + 1.0);
                 let other = [p, q][1 - n].and_then(|y| doc.trim(y.0, y.1, y.2, back[1 - n]));
                 let mine_arm = doc.trim(nk, nid, at_end, back[2]);
+                log::debug!("T junction at ({:.1}, {:.1}) on {id} folded into junction {jid}: held {:?}, other {:?}, the road run in {:?}", centre.x, centre.y, held.iter().map(|h| h.id).collect::<Vec<_>>(), other.map(|o| o.1), mine_arm.map(|m| m.1));
                 if let Some(c) = mine_arm {
                     mine.push(c.1);
                 }
@@ -1714,6 +1758,220 @@ impl Editor {
     }
 
     /// openMapper's junctions with an arm no road ends at any more.
+    /// Road ends lying under a junction's plate (not its arms, which end at its edge) cut back
+    /// out of it, half a metre past its edge. How many.
+    /// The Korean way: road ends left loose round one place (within 25 m of it), each heading
+    /// for it, three or four of them, made one junction plate (a junction the roads could not
+    /// get as they were laid: a short side road at a merge, a plate folded away). How many made.
+    pub(super) fn loose_ends_joined(&mut self, assets: &mut Assets) -> usize {
+        let (Some(content), asphalt) = (self.content_dir.clone(), self.asphalt.clone()) else { return 0 };
+        let Some(doc) = self.doc.as_ref() else { return 0 };
+        // the free ends of roads, heading out (not those at the map's edge)
+        let mut ends: Vec<(crate::junction::Arm, DVec3, f64)> = Vec::new();
+        for (k, t) in &doc.tiles {
+            let org = tile_origin(*k);
+            for s in t.tile.splines.iter().filter(|s| !s.deleted && (s.prev_id == 0 || s.next_id == 0)) {
+                let Some(m) = assets.spline_wait(&s.file, 1000) else { continue };
+                if !m.joinable() || m.is_track() {
+                    continue;
+                }
+                let c = omsi_geometry::SplineCurve::from_map(s, org);
+                for (free, q, at_end, on) in [(s.prev_id == 0, c.point_at(0.0), false, roads::norm_deg(s.heading + 180.0)), (s.next_id == 0, c.end_point(), true, roads::norm_deg(c.heading_at(s.length)))] {
+                    if free && doc.tiles.contains_key(&tile_of(q.truncate() + roads::dir(on) * 6.0)) {
+                        ends.push((crate::junction::Arm { key: *k, id: s.id, at_end }, q, on));
+                    }
+                }
+            }
+        }
+        let off = |a: f64, b: f64| (roads::norm_deg(a - b + 180.0) - 180.0).abs();
+        // the groups: round each end's place ahead of it, the ends near that head for it
+        let mut taken = vec![false; ends.len()];
+        let mut groups: Vec<(DVec3, Vec<crate::junction::Arm>)> = Vec::new();
+        for i in 0..ends.len() {
+            if taken[i] {
+                continue;
+            }
+            let near: Vec<usize> = (0..ends.len()).filter(|&j| !taken[j] && (ends[j].1.truncate() - ends[i].1.truncate()).length() < 50.0).collect();
+            if near.len() < 3 {
+                continue;
+            }
+            let centre = near.iter().map(|&j| ends[j].1).sum::<DVec3>() / near.len() as f64;
+            let facing: Vec<usize> = near.into_iter().filter(|&j| {
+                let to = centre.truncate() - ends[j].1.truncate();
+                to.length() < 25.0 && (to.length() < 12.0 || off(roads::heading_of(to), ends[j].2) < 60.0)
+            }).collect();
+            if !(3..=4).contains(&facing.len()) {
+                continue;
+            }
+            let centre = facing.iter().map(|&j| ends[j].1).sum::<DVec3>() / facing.len() as f64;
+            // (a place two of whose roads soon run off the map is only half on it: left for
+            // when the map takes in the rest)
+            let at_edge = |p: DVec2| [(6.0, 0.0), (-6.0, 0.0), (0.0, 6.0), (0.0, -6.0)].iter().any(|d| !doc.tiles.contains_key(&tile_of(p + DVec2::new(d.0, d.1))));
+            let off_map = facing.iter().filter(|&&j| chain_far_end(doc, (ends[j].0.key, ends[j].0.id, ends[j].0.at_end)).is_some_and(|(len, far)| len < 80.0 && at_edge(far))).count();
+            if off_map >= 2 {
+                log::info!("osm: road ends left loose at ({:.0}, {:.0}): at the map's edge, left", centre.x, centre.y);
+                continue;
+            }
+            let outs: Vec<f64> = facing.iter().map(|&j| roads::heading_of(ends[j].1.truncate() - centre.truncate())).collect();
+            if let Some(why) = crate::osm_korean::complexity(&outs) {
+                log::info!("osm: road ends left loose at ({:.0}, {:.0}): {why}", centre.x, centre.y);
+                continue;
+            }
+            for &j in &facing {
+                taken[j] = true;
+            }
+            groups.push((centre, facing.iter().map(|&j| ends[j].0).collect()));
+        }
+        let mut made = 0;
+        for (centre, mut arms) in groups {
+            let Some(doc) = self.doc.as_mut() else { break };
+            let reach = crate::junction::reach(doc, assets, centre, &arms) + 20.0;
+            let (lo, hi) = (tile_of(centre.truncate() - DVec2::splat(reach)), tile_of(centre.truncate() + DVec2::splat(reach)));
+            for x in lo.0..=hi.0 {
+                for y in lo.1..=hi.1 {
+                    if doc.tiles.contains_key(&(x, y)) {
+                        self.history.touch_tile(doc, (x, y));
+                    }
+                }
+            }
+            self.history.touch_global(doc);
+            // (cut back for the corners between them, as a plate made again is)
+            for _ in 0..4 {
+                let extra = crate::junction::corner_room(doc, assets, &arms, 30.0);
+                let mut cut = false;
+                for (a, e) in arms.iter_mut().zip(extra) {
+                    let e = e.min(reach_along(doc, a.key, a.id, a.at_end) - 3.0);
+                    if e > 0.05 {
+                        if let Some(x) = doc.trim(a.key, a.id, a.at_end, e) {
+                            *a = crate::junction::Arm { key: x.0, id: x.1, at_end: x.2 };
+                            cut = true;
+                        }
+                    }
+                }
+                if !cut {
+                    break;
+                }
+            }
+            // (two of them leaving side by side, a merge: a painted gore between, the Korean way)
+            let opts = crate::junction::Options { gore: true, ..Default::default() };
+            match crate::junction::make_with(doc, assets, &content, asphalt.as_deref(), centre, &arms, &opts) {
+                Ok(id) => {
+                    log::info!("osm: road ends left loose at ({:.0}, {:.0}) joined by junction {id}, arms {:?}", centre.x, centre.y, arms.iter().map(|a| a.id).collect::<Vec<_>>());
+                    made += 1;
+                }
+                Err(e) => log::warn!("osm: road ends left loose at ({:.0}, {:.0}): {e}", centre.x, centre.y),
+            }
+        }
+        made
+    }
+
+    /// The junction plates standing in a place asked to be left empty (`osm_empty`) taken
+    /// away, with their signals, and listed as left empty: their roads end round them, the
+    /// junction left for the author. How many.
+    pub(super) fn plates_out_of_empty(&mut self) -> usize {
+        let Some(doc) = self.doc.as_mut() else { return 0 };
+        let mut found: Vec<(TileKey, i64, DVec2)> = Vec::new();
+        for (k, t) in &doc.tiles {
+            for o in t.tile.objects.iter().filter(|o| is_own_junction(&o.file)) {
+                let p = tile_origin(*k) + DVec2::new(o.pos[0], o.pos[1]);
+                if self.osm_empty.iter().any(|a| crate::osm::inside(a, p)) {
+                    found.push((*k, o.id, p));
+                }
+            }
+        }
+        for (k, id, p) in &found {
+            for (ck, c) in crate::junction::children(doc, *id) {
+                self.history.touch_tile(doc, ck);
+                doc.delete_object(ck, c);
+            }
+            self.history.touch_tile(doc, *k);
+            doc.delete_object(*k, *id);
+            log::info!("osm: junction {id} at ({:.0}, {:.0}) taken out: a place left empty", p.x, p.y);
+            self.osm_left_empty.push((*p, tr("a place asked to be left empty", "место, оставленное пустым по просьбе")));
+        }
+        found.len()
+    }
+
+    pub(super) fn ends_out_of_plates(&mut self, assets: &mut Assets) -> usize {
+        let Some(doc) = self.doc.as_ref() else { return 0 };
+        assets.load_map_models(doc, 60_000);
+        // the plates' upward faces (plan), in 10 m cells
+        let mut tris: Vec<[DVec2; 3]> = Vec::new();
+        for (k, t) in &doc.tiles {
+            for o in t.tile.objects.iter().filter(|o| is_own_junction(&o.file)) {
+                let Some(m) = assets.object(&o.file) else { continue };
+                let p = tile_origin(*k) + DVec2::new(o.pos[0], o.pos[1]);
+                let pose = crate::place::Pose::of_object(DVec3::new(p.x, p.y, 0.0), o.rot);
+                for part in &m.parts {
+                    let w: Vec<DVec3> = part.mesh.positions.iter().map(|v| pose.pos + pose.rot.transform_vector3(*v).as_dvec3()).collect();
+                    for f in part.mesh.indices.chunks_exact(3) {
+                        let (a, b, c) = (w[f[0] as usize], w[f[1] as usize], w[f[2] as usize]);
+                        if (b - a).cross(c - a).normalize_or_zero().z.abs() > 0.6 {
+                            tris.push([a.truncate(), b.truncate(), c.truncate()]);
+                        }
+                    }
+                }
+            }
+        }
+        let cell = |p: DVec2| ((p.x / 10.0).floor() as i64, (p.y / 10.0).floor() as i64);
+        let mut grid: std::collections::HashMap<(i64, i64), Vec<usize>> = Default::default();
+        for (i, t) in tris.iter().enumerate() {
+            let lo = t[0].min(t[1]).min(t[2]);
+            let hi = t[0].max(t[1]).max(t[2]);
+            for x in cell(lo).0..=cell(hi).0 {
+                for y in cell(lo).1..=cell(hi).1 {
+                    grid.entry((x, y)).or_default().push(i);
+                }
+            }
+        }
+        let on_plate = |q: DVec2| {
+            grid.get(&cell(q)).into_iter().flatten().any(|&i| {
+                let [a, b, c] = tris[i];
+                let (d1, d2, d3) = ((b - a).perp_dot(q - a), (c - b).perp_dot(q - b), (a - c).perp_dot(q - c));
+                !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+            })
+        };
+        let mut ends: Vec<(TileKey, i64, bool, f64)> = Vec::new();
+        for (k, t) in &doc.tiles {
+            for sp in t.tile.splines.iter().filter(|s| !s.deleted) {
+                let Some(m) = assets.spline(&sp.file) else { continue };
+                if !m.joinable() || m.is_track() {
+                    continue;
+                }
+                let c = omsi_geometry::SplineCurve::from_map(sp, tile_origin(*k));
+                for (free, at_end) in [(sp.prev_id == 0, false), (sp.next_id == 0, true)] {
+                    if !free {
+                        continue;
+                    }
+                    // (a step into the road from its end: an arm ends at the plate's edge,
+                    // the road from there out of it)
+                    let along = |d: f64| c.point_at(if at_end { (sp.length - d).max(0.0) } else { d.min(sp.length) }).truncate();
+                    if !on_plate(along(1.0)) {
+                        continue;
+                    }
+                    // how far back it lies under the plate
+                    let mut cut = 1.0;
+                    while cut < 40.0 && on_plate(along(cut)) {
+                        cut += 0.5;
+                    }
+                    if cut < 40.0 {
+                        ends.push((*k, sp.id, at_end, cut + 0.5));
+                    }
+                }
+            }
+        }
+        let mut count = 0;
+        for (k, id, at_end, cut) in ends {
+            let Some(doc) = self.doc.as_mut() else { break };
+            self.history.touch_tile(doc, k);
+            if doc.trim(k, id, at_end, cut).is_some() {
+                log::debug!("road end of {id} under a plate: cut back {cut:.1} m");
+                count += 1;
+            }
+        }
+        count
+    }
+
     pub(super) fn orphaned_junctions(&self, assets: &mut Assets) -> Vec<i64> {
         let Some(doc) = self.doc.as_ref() else { return Vec::new() };
         let mut out = Vec::new();

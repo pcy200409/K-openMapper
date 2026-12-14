@@ -799,6 +799,9 @@ pub struct Editor {
     pub osm_town: Vec<DVec2>,
     /// The roads in tunnels of an OSM build (the Korean way): dug into the ground, walled.
     pub osm_tunnels: Vec<Vec<DVec2>>,
+    /// The places left empty while building from OpenStreetMap (world outlines): no junction
+    /// plate stays there (see [`crate::osm::empty_areas`]).
+    pub osm_empty: Vec<Vec<DVec2>>,
     /// Where a ramp of the Terrain tool starts (its first click).
     pub ramp_start: Option<DVec3>,
     /// The plant brush fills (or clears) an outline clicked round instead of painting.
@@ -1054,6 +1057,7 @@ impl Default for Editor {
             osm_left_empty: Vec::new(),
             osm_town: Vec::new(),
             osm_tunnels: Vec::new(),
+            osm_empty: Vec::new(),
             ramp_start: None,
             plant_area: false,
             plant_outline: Vec::new(),

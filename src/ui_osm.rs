@@ -115,6 +115,9 @@ pub struct Build {
     pub tunnels: Vec<Vec<DVec2>>,
     /// Water areas, their islands, how deep.
     pub water: Option<(Vec<Vec<DVec2>>, Vec<Vec<DVec2>>, f64)>,
+    /// The places to leave empty (world): no junction plate, no building (see
+    /// [`osm::empty_areas`]).
+    pub empty: Vec<Vec<DVec2>>,
 }
 
 impl Default for OsmUi {
@@ -562,7 +565,7 @@ impl OsmUi {
                 let (list, outlines) = if self.bus_only && !self.bus_lines.is_empty() { only_where_buses_go(&self.bus_lines, &g, list, outlines.clone()) } else { (list, outlines.clone()) };
                 let mut rng = crate::osm_green::shaker();
                 let spots = if self.with_trees { crate::osm_green::spots(trees, rows, woods, &derived.holes, map_box(ed), self.tree_spacing, &mut rng) } else { Vec::new() };
-                self.build = Some(Build { roads: list, types: wanted, stops: if self.with_stops { stops_in.clone() } else { Vec::new() }, stop_type: self.stop_type.clone().or_else(|| self.korean.then(|| crate::osm_korean::STOP.to_string())), oneway_type: self.oneway_type.clone(), lines: if self.with_lines { lines_in.clone() } else { Vec::new() }, trees: spots, mix, buildings: if self.with_buildings { outlines } else { Vec::new() }, pool, extrude: self.extrude, korean, town: derived.buildings.iter().map(|o| o.poly.iter().copied().sum::<DVec2>() / o.poly.len().max(1) as f64).collect(), tunnels: if korean { self.ways.as_ref().map(|w| osm::tunnels(w, |la, lo| g.world(la, lo))).unwrap_or_default() } else { Vec::new() }, water: self.with_water.then(|| (derived.water.clone(), derived.islands.clone(), self.water_depth)) });
+                self.build = Some(Build { roads: list, types: wanted, stops: if self.with_stops { stops_in.clone() } else { Vec::new() }, stop_type: self.stop_type.clone().or_else(|| self.korean.then(|| crate::osm_korean::STOP.to_string())), oneway_type: self.oneway_type.clone(), lines: if self.with_lines { lines_in.clone() } else { Vec::new() }, trees: spots, mix, buildings: if self.with_buildings { outlines } else { Vec::new() }, pool, extrude: self.extrude, korean, town: derived.buildings.iter().map(|o| o.poly.iter().copied().sum::<DVec2>() / o.poly.len().max(1) as f64).collect(), tunnels: if korean { self.ways.as_ref().map(|w| osm::tunnels(w, |la, lo| g.world(la, lo))).unwrap_or_default() } else { Vec::new() }, water: self.with_water.then(|| (derived.water.clone(), derived.islands.clone(), self.water_depth)), empty: Vec::new() });
             }
             ui.add_space(4.0);
             ui.hyperlink_to(RichText::new("© OpenStreetMap contributors (ODbL)").small(), "https://www.openstreetmap.org/copyright");
@@ -637,6 +640,22 @@ impl OsmUi {
         match osm::parse(&body) {
             Ok(w) => {
                 let Some(doc) = ed.doc.as_ref() else { return };
+                // (OPENMAPPER_OSM_FIX: a file of corrections to OpenStreetMap's one-way streets)
+                let w = match std::env::var_os("OPENMAPPER_OSM_FIX").map(|p| osm::oneway_fixes(std::path::Path::new(&p))) {
+                    Some(Ok(fixes)) => {
+                        let (w, missed) = osm::fix_oneway(&w, &fixes);
+                        log::info!("osm: {} of {} one-way corrections made", fixes.len() - missed.len(), fixes.len());
+                        for m in &missed {
+                            log::warn!("osm: one-way correction {} ({} → {}) on no way", m.name, m.from, m.to);
+                        }
+                        w
+                    }
+                    Some(Err(e)) => {
+                        log::warn!("osm fixes: {e}");
+                        w
+                    }
+                    None => w,
+                };
                 let tunnels = if korean { osm::tunnels(&w, |la, lo| g.world(la, lo)) } else { Vec::new() };
                 let w = if korean { w } else { osm::without_tunnels(&w) };
                 let roads = osm::roads(&w, |la, lo| g.world(la, lo), |p| doc.tiles.contains_key(&tile_of(p)));
@@ -672,6 +691,25 @@ impl OsmUi {
                     }
                     None => (Vec::new(), Vec::new()),
                 };
+                // (OPENMAPPER_OSM_FIX: and the places to leave empty, no building standing there)
+                let empty: Vec<Vec<DVec2>> = match std::env::var_os("OPENMAPPER_OSM_FIX").map(|p| osm::empty_areas(std::path::Path::new(&p))) {
+                    Some(Ok(e)) => {
+                        for a in &e {
+                            log::info!("osm: left empty: {}", a.name);
+                        }
+                        e.iter().map(|a| a.poly.iter().map(|p| g.world(p.0, p.1)).collect()).collect()
+                    }
+                    Some(Err(e)) => {
+                        log::warn!("osm fixes: {e}");
+                        Vec::new()
+                    }
+                    None => Vec::new(),
+                };
+                let before = buildings.len();
+                let buildings: Vec<crate::osm_buildings::Outline> = buildings.into_iter().filter(|o: &crate::osm_buildings::Outline| !empty.iter().any(|a| o.poly.iter().any(|p| osm::inside(a, *p)) || osm::inside(a, o.poly.iter().copied().sum::<DVec2>() / o.poly.len().max(1) as f64))).collect();
+                if !empty.is_empty() {
+                    log::info!("osm: {} places left empty, {} buildings left out there", empty.len(), before - buildings.len());
+                }
                 let water = depth.map(|d| {
                     let wa = crate::geo::fetch::overpass(&crate::osm_water::query(b)).and_then(|body| crate::osm_water::parse(&body)).unwrap_or_default();
                     let w = |v: &Vec<(f64, f64)>| v.iter().map(|p| g.world(p.0, p.1)).collect::<Vec<DVec2>>();
@@ -702,7 +740,7 @@ impl OsmUi {
                     _ => (roads, buildings),
                 };
                 let stop = stop.clone().or_else(|| korean.then(|| crate::osm_korean::STOP.to_string()));
-                self.build = Some(Build { roads, types: wanted, stops, stop_type: stop, oneway_type: oneway.clone(), lines, trees, mix: tree.iter().cloned().collect(), buildings, pool, extrude: true, korean, town, tunnels, water });
+                self.build = Some(Build { roads, types: wanted, stops, stop_type: stop, oneway_type: oneway.clone(), lines, trees, mix: tree.iter().cloned().collect(), buildings, pool, extrude: true, korean, town, tunnels, water, empty });
                 self.ways = Some(w);
             }
             Err(e) => log::warn!("osm: {e}"),
