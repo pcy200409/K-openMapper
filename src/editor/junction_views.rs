@@ -178,7 +178,7 @@ const ROAD: &str = "Splines\\Marcel\\str_2spur_8m_borkumer1.sli";
 fn lay(ed: &mut Editor, assets: &mut Assets, roads: &[Vec<DVec2>]) {
     ed.road_type = Some(ROAD.into());
     for pts in roads {
-        let road = crate::osm::Road { class: crate::osm::Class::Street, oneway: false, points: pts.clone() };
+        let road = crate::osm::Road { class: crate::osm::Class::Street, oneway: false, points: pts.clone(), rank: 3, lanes: 0 };
         ed.build_osm(assets, &[road], &[(crate::osm::Class::Street, ROAD.to_string())], None);
     }
 }

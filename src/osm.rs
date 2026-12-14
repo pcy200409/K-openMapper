@@ -94,8 +94,24 @@ pub struct Way {
     /// Traffic one way only (`oneway`, a roundabout, a motorway): one carriageway of a
     /// dual road, a one-way street.
     pub oneway: bool,
+    /// How important it is and how many lanes it has (0: not said): see [`crate::osm_korean`].
+    pub rank: u8,
+    pub lanes: u8,
     pub nodes: Vec<i64>,
     pub geometry: Vec<(f64, f64)>,
+    /// A road in a tunnel (an underpass): built the Korean way dug into the ground, else left
+    /// out (see [`without_tunnels`]).
+    pub tunnel: bool,
+}
+
+/// The ways without the roads in tunnels (they run under the ground the map has).
+pub fn without_tunnels(ways: &[Way]) -> Vec<Way> {
+    ways.iter().filter(|w| !w.tunnel).cloned().collect()
+}
+
+/// The roads in tunnels, in world coordinates.
+pub fn tunnels(ways: &[Way], to_world: impl Fn(f64, f64) -> DVec2) -> Vec<Vec<DVec2>> {
+    ways.iter().filter(|w| w.tunnel).map(|w| w.geometry.iter().map(|g| to_world(g.0, g.1)).collect()).collect()
 }
 
 /// The Overpass query for the roads and bus stops within a box (south, west, north, east).
@@ -136,8 +152,10 @@ pub fn parse(body: &str) -> Result<Vec<Way>, String> {
         }
         let tag = |k: &str| e.get("tags").and_then(|t| t.get(k)).and_then(|v| v.as_str()).unwrap_or("");
         let Some(class) = Class::of(tag("highway")).or_else(|| Class::of_railway(tag("railway"))) else { continue };
-        // (a tunnel runs under the ground the map has: not built on it)
-        if tag("tunnel") == "yes" {
+        // (a tunnel runs under the ground the map has: a railway's not built on it, a road's
+        // marked, an underpass the Korean way)
+        let tunnel = tag("tunnel") == "yes";
+        if tunnel && class.is_track() {
             continue;
         }
         let oneway = matches!(tag("oneway"), "yes" | "1" | "true") || tag("junction") == "roundabout" || tag("highway") == "motorway";
@@ -146,7 +164,8 @@ pub fn parse(body: &str) -> Result<Vec<Way>, String> {
         if nodes.len() < 2 || nodes.len() != geometry.len() {
             continue;
         }
-        out.push(Way { class, oneway, nodes, geometry });
+        let rank = if class.is_track() { 4 } else { crate::osm_korean::rank_of(tag("highway")) };
+        out.push(Way { class, oneway, rank, lanes: crate::osm_korean::lanes_of(tag("lanes")), nodes, geometry, tunnel });
     }
     Ok(out)
 }
@@ -157,6 +176,9 @@ pub struct Road {
     pub class: Class,
     pub oneway: bool,
     pub points: Vec<DVec2>,
+    /// How important it is and how many lanes it has (0: not said), for the Korean road types.
+    pub rank: u8,
+    pub lanes: u8,
 }
 
 /// The ways put into world coordinates (`to_world`), the parts outside the map (`inside`)
@@ -188,7 +210,7 @@ pub fn roads(ways: &[Way], to_world: impl Fn(f64, f64) -> DVec2, inside: impl Fn
         id
     };
     for w in ways {
-        let kind = Kind { class: w.class, oneway: w.oneway };
+        let kind = Kind { class: w.class, oneway: w.oneway, rank: w.rank, lanes: w.lanes };
         let mut run: Vec<i64> = Vec::new();
         for (i, n) in w.nodes.iter().enumerate() {
             let p = at[n];
@@ -221,6 +243,8 @@ pub fn roads(ways: &[Way], to_world: impl Fn(f64, f64) -> DVec2, inside: impl Fn
 struct Kind {
     class: Class,
     oneway: bool,
+    rank: u8,
+    lanes: u8,
 }
 
 /// The heading (degrees) from `a` to `b`.
@@ -332,7 +356,7 @@ fn order(parts: Vec<(Kind, Vec<i64>)>, at: &HashMap<i64, DVec2>) -> Vec<Road> {
     out.into_iter()
         .map(|i| {
             let (kind, nodes) = &parts[i];
-            Road { class: kind.class, oneway: kind.oneway, points: nodes.iter().map(|n| at[n]).collect() }
+            Road { class: kind.class, oneway: kind.oneway, points: nodes.iter().map(|n| at[n]).collect(), rank: kind.rank, lanes: kind.lanes }
         })
         .collect()
 }
@@ -432,7 +456,7 @@ mod tests {
 
     fn way(class: Class, nodes: &[i64], pts: &[(f64, f64)]) -> Way {
         // (the "latitude and longitude" here are world metres: the test's to_world is plain)
-        Way { class, oneway: false, nodes: nodes.to_vec(), geometry: pts.to_vec() }
+        Way { class, oneway: false, rank: 3, lanes: 0, nodes: nodes.to_vec(), geometry: pts.to_vec(), tunnel: false }
     }
 
     #[test]

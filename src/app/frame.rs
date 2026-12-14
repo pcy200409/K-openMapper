@@ -465,7 +465,7 @@ impl App {
                     runs.push(Vec::new());
                 }
             }
-            let roads: Vec<crate::osm::Road> = runs.into_iter().filter(|r| r.len() >= 2).map(|r| crate::osm::Road { class: crate::osm::Class::Street, oneway: false, points: crate::osm::simplify(&r) }).collect();
+            let roads: Vec<crate::osm::Road> = runs.into_iter().filter(|r| r.len() >= 2).map(|r| crate::osm::Road { class: crate::osm::Class::Street, oneway: false, points: crate::osm::simplify(&r), rank: 3, lanes: 0 }).collect();
             if roads.is_empty() {
                 self.ed.error(tr("The track does not run over the map's tiles", "Трек не проходит по тайлам карты"));
             } else {
@@ -486,14 +486,38 @@ impl App {
             log::info!("map generator: {text} {:?}", rep.problems);
             self.ed.toast(text);
         }
+        let map_name = if self.osm.build.is_some() { self.map_folder() } else { String::new() };
         if let (Some(b), Some(assets)) = (self.osm.build.take(), self.assets.as_mut()) {
             let mark = self.ed.history.mark();
+            // (the Korean way: Korean road types, complex junctions left empty and listed)
+            self.ed.osm_korean = b.korean;
+            self.ed.osm_town = b.town.clone();
+            self.ed.osm_tunnels = b.tunnels.clone();
+            self.ed.osm_left_empty.clear();
             let (roads, junctions) = self.ed.build_osm(assets, &b.roads, &b.types, b.oneway_type.as_deref());
+            self.ed.osm_korean = false;
+            let left_empty = std::mem::take(&mut self.ed.osm_left_empty);
             if let (Some((areas, islands, depth)), Some(doc)) = (&b.water, self.ed.doc.as_mut()) {
                 crate::osm_water::apply(doc, &mut self.ed.history, areas, islands, *depth);
             }
-            let stops = b.stop_type.map(|t| self.ed.place_osm_stops(assets, &b.stops, &t)).unwrap_or(0);
+            let stops = b.stop_type.map(|t| self.ed.place_osm_stops(assets, &b.stops, &t, if b.korean { crate::osm_korean::STOP_DRESS } else { &[] })).unwrap_or(0);
             let mut text = format!("{} {roads} · {} {junctions} · {} {stops}", tr("Roads built:", "Дорог построено:"), tr("junctions:", "перекрёстков:"), tr("stops:", "остановок:"));
+            if !left_empty.is_empty() {
+                text += &format!(" · {} {}", tr("complex junctions left empty:", "сложных перекрёстков оставлено пустыми:"), left_empty.len());
+                if let Some(doc) = self.ed.doc.as_ref() {
+                    let g = self.geo.georef();
+                    let mut list = format!("# {}\n", tr("Complex junctions left empty, to make by hand: x, y (world, m), latitude, longitude, why", "Сложные перекрёстки, оставленные пустыми, чтобы сделать вручную: x, y (мир, м), широта, долгота, причина"));
+                    for (p, why) in &left_empty {
+                        let (la, lo) = g.as_ref().map(|g| g.lat_lon(*p)).unwrap_or((0.0, 0.0));
+                        list += &format!("{:.1}, {:.1}, {la:.6}, {lo:.6}, {why}\n", p.x, p.y);
+                    }
+                    let file = doc.dir.join("osm_complex_junctions.txt");
+                    match std::fs::write(&file, list) {
+                        Ok(()) => log::info!("osm: {} complex junctions left empty, listed in {}", left_empty.len(), file.display()),
+                        Err(e) => log::warn!("osm: the list of junctions left empty: {e}"),
+                    }
+                }
+            }
             if let (false, Some(doc), Some(roots)) = (b.lines.is_empty(), self.ed.doc.as_mut(), &self.roots) {
                 let before = crate::history::Snapshot { timetable: Some(doc.timetable.clone()), traffic: Some(doc.traffic.clone()), ..Default::default() };
                 let added = crate::osm_lines::add(doc, vec![roots.content.clone(), roots.omsi.clone()], &b.lines);
@@ -503,7 +527,22 @@ impl App {
                 text += &format!(" · {} {} · {} {}/{}", tr("lines:", "линий:"), added.lines, tr("trips found their way:", "рейсов с путём:"), added.routed, added.trips);
             }
             if !b.buildings.is_empty() {
-                let n = self.ed.place_osm_buildings(assets, &b.buildings, &b.pool);
+                let (mut n, unfit) = self.ed.place_osm_buildings(assets, &b.buildings, &b.pool, b.extrude);
+                // (those no model fits: built from their outlines)
+                if let (true, false, Some(doc), Some(roots)) = (b.extrude, unfit.is_empty(), self.ed.doc.as_mut(), &self.roots) {
+                    match crate::osm_extrude::build(doc, &mut self.ed.history, roots, &map_name, &unfit) {
+                        Ok(k) => {
+                            n += k;
+                            if k > 0 {
+                                self.lib.start_scan(roots);
+                            }
+                        }
+                        Err(e) => {
+                            log::warn!("osm buildings: {e}");
+                            self.ed.error(format!("{}: {e}", tr("Buildings from their outlines", "Здания по контурам")));
+                        }
+                    }
+                }
                 text += &format!(" · {} {n}/{}", tr("buildings:", "зданий:"), b.buildings.len());
             }
             if !b.trees.is_empty() {
