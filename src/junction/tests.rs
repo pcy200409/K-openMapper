@@ -960,7 +960,8 @@ fn all_four_footways_follow_the_kerbs_at_a_crossroads() {
             }
         }
     }
-    assert_eq!(checked, walks.}
+    assert_eq!(checked, walks.len());
+}
 
 /// Two arms leaving side by side (a merge) part at a gore: the roadway runs on between them
 /// with no footway round that corner, and the gore is painted.
