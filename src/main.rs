@@ -70,6 +70,8 @@ mod omsi_name;
 mod osm;
 mod osm_map;
 mod osm_buildings;
+mod osm_extrude;
+mod osm_korean;
 mod osm_green;
 mod osm_lines;
 mod osm_water;

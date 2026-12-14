@@ -790,6 +790,15 @@ pub struct Editor {
     /// Roads from OpenStreetMap built even where they run along roads the map has (an
     /// interchange's carriageways and ramps lie close side by side).
     pub osm_keep_overlaps: bool,
+    /// Roads from OpenStreetMap built the Korean way (see [`crate::osm_korean`]): each of the
+    /// Korean Road Package for its lanes, and a junction only where it is simple.
+    pub osm_korean: bool,
+    /// The junctions left empty as too complex (where, why), while `osm_korean`.
+    pub osm_left_empty: Vec<(DVec2, &'static str)>,
+    /// The buildings' middles, to tell a town's streets (with pavements) from roads out of one.
+    pub osm_town: Vec<DVec2>,
+    /// The roads in tunnels of an OSM build (the Korean way): dug into the ground, walled.
+    pub osm_tunnels: Vec<Vec<DVec2>>,
     /// Where a ramp of the Terrain tool starts (its first click).
     pub ramp_start: Option<DVec3>,
     /// The plant brush fills (or clears) an outline clicked round instead of painting.
@@ -1041,6 +1050,10 @@ impl Default for Editor {
             plant_scales: Vec::new(),
             paint_along: Default::default(),
             osm_keep_overlaps: false,
+            osm_korean: false,
+            osm_left_empty: Vec::new(),
+            osm_town: Vec::new(),
+            osm_tunnels: Vec::new(),
             ramp_start: None,
             plant_area: false,
             plant_outline: Vec::new(),

@@ -461,6 +461,9 @@ impl App {
         // OPENMAPPER_GEO=lat,lon[,load][,hide]: placed there, the Satellite and terrain window open
         if let Ok(a) = std::env::var("OPENMAPPER_GEO") {
             self.geo.scripted(&mut self.ed, &self.prefs, &a);
+            if std::env::var_os("OPENMAPPER_OSM").is_some() {
+                self.geo.wait_loaded(&mut self.ed, &self.prefs);
+            }
         }
         // OPENMAPPER_OSM=<main type>[;<street type>[;<stop>]]: roads and stops from OpenStreetMap built (after
         // OPENMAPPER_GEO placed the map)

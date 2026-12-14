@@ -878,7 +878,7 @@ impl Editor {
         // (the types' widths and kinds first, and the map's own roads': junctions are made
         // only with roads whose kind is known)
         let t0 = Instant::now();
-        let mut files: Vec<String> = types.iter().map(|t| t.1.clone()).chain(oneway.map(str::to_string)).collect();
+        let mut files: Vec<String> = if self.osm_korean { crate::osm_korean::road_types().into_iter().chain(types.iter().filter(|t| t.0.is_track()).map(|t| t.1.clone())).chain([crate::osm_korean::WALL.to_string()]).collect() } else { types.iter().map(|t| t.1.clone()).chain(oneway.map(str::to_string)).collect() };
         if let Some(doc) = self.doc.as_ref() {
             let mut seen = std::collections::HashSet::new();
             files.extend(doc.tiles.values().flat_map(|t| t.tile.splines.iter().filter(|s| !s.deleted).map(|s| s.file.clone())).filter(|f| seen.insert(f.to_lowercase())));
@@ -899,6 +899,9 @@ impl Editor {
                 }
             }
         }
+        let towns = crate::osm_korean::Towns::new(&self.osm_town);
+        // (the Korean way: underpasses dug before the roads are laid, so they go down into them)
+        let cuts = if self.osm_korean { self.dig_underpasses(assets, list, &towns) } else { Vec::new() };
         let Some(doc) = self.doc.as_ref() else { return (0, 0) };
         // where the map's roads run, every 3 m in 10 m cells
         let cell = |p: DVec2| ((p.x / 10.0).floor() as i64, (p.y / 10.0).floor() as i64);
@@ -933,6 +936,8 @@ impl Editor {
                 Some(o) if r.oneway && !track => o.to_string(),
                 _ => rel,
             };
+            // (the Korean way: the Korean Road Package's road for its lanes)
+            let rel = if self.osm_korean && !track { crate::osm_korean::road_type(r.rank, r.lanes, r.oneway, towns.road(&r.points)) } else { rel };
             let Some(model) = assets.spline(&rel) else { continue };
             let half = model.half_width as f64;
             let mut segs = crate::osm::segments(&r.points, r.class);
@@ -1066,7 +1071,9 @@ impl Editor {
             if segs.iter().any(|s| !doc.tiles.contains_key(&tile_of(s.start)) || !doc.tiles.contains_key(&tile_of(s.end()))) {
                 continue;
             }
-            let pieces = roads::split(&segs, 50.0);
+            // (a road down into an underpass in short pieces: its heights follow the dip)
+            let dug = cuts.iter().any(|c| std::ptr::eq(c.road, r));
+            let pieces = roads::split(&segs, if dug { 8.0 } else { 50.0 });
             let Some(made) = self.lay_road(assets, &rel, &pieces, z0, z1, start_link, end_link, half) else { continue };
             built += 1;
             ends_made.push(made.first().map(|m| (m.0, m.1, false)));
@@ -1111,7 +1118,46 @@ impl Editor {
             log::info!("osm: {switches} switches, {joined_plates} roads joined to junctions there before");
         }
         self.road_type = was;
+        if !cuts.is_empty() {
+            let walls = self.wall_underpasses(assets, &cuts);
+            log::info!("osm: {} underpasses dug, {walls} walls", cuts.len());
+        }
         self.finish_step();
+        // (the Korean way: the plates a crossing beside them was folded into made again now,
+        // while a complex one is still left empty, not in the next frame)
+        if self.osm_korean && !self.pending_rebuild.is_empty() {
+            self.rebuild_pending(assets);
+            self.pending_options.clear();
+            self.pending_arms.clear();
+        }
+        // (the Korean way: a Y left empty forked instead, its branches joined to its roads:
+        // the buses get through, nothing tangled)
+        if self.osm_korean && !self.osm_left_empty.is_empty() {
+            if let Some(doc) = self.doc.as_ref() {
+                self.history.begin(tr("Forks", "Развилки"));
+                let keys: Vec<TileKey> = doc.tiles.keys().copied().collect();
+                for k in keys {
+                    self.history.touch_tile(doc, k);
+                }
+                self.history.touch_global(doc);
+                let left = std::mem::take(&mut self.osm_left_empty);
+                for (c, why) in left {
+                    if self.fork_three(assets, c, 70.0) {
+                        junctions += 1;
+                    } else {
+                        self.osm_left_empty.push((c, why));
+                    }
+                }
+                self.history.commit();
+            }
+        }
+        // (the Korean way: no grass over any road, plate or footway: each road laid, plate made
+        // and underpass dug brings the ground to itself, and the next one's blend can bring
+        // it up again over what was laid before)
+        if self.osm_korean && built > 0 {
+            let lowered = self.ground_under(assets);
+            log::info!("osm: the ground brought under the surfaces at {lowered} samples");
+        }
         log::info!("osm: {built} of {} roads built, {junctions} junctions", list.len());
         (built, junctions)
     }
@@ -1193,6 +1239,14 @@ impl Editor {
             let arms: Vec<crate::junction::Arm> = c.iter().zip(&back).filter_map(|(&i, b)| doc.trim(all[i].0, all[i].1, all[i].2, *b)).map(|x| crate::junction::Arm { key: x.0, id: x.1, at_end: x.2 }).collect();
             if arms.len() < 3 {
                 continue;
+            }
+            // (the Korean way: a complex junction left empty, its roads cut back, for the author)
+            if self.osm_korean {
+                let outs: Vec<f64> = arm_ends_world(doc, &arms).iter().map(|e| roads::heading_of(e.truncate() - centre.truncate())).collect();
+                if let Some(why) = crate::osm_korean::complexity(&outs) {
+                    self.osm_left_empty.push((centre.truncate(), why));
+                    continue;
+                }
             }
             let opts = style_options(doc, &styles, &arms, centre);
             match crate::junction::make_with(doc, assets, &content, asphalt.as_deref(), centre, &arms, &opts) {
@@ -1281,6 +1335,14 @@ impl Editor {
             }
             let arms: Vec<crate::junction::Arm> = arms.iter().flatten().map(|x| crate::junction::Arm { key: x.0, id: x.1, at_end: x.2 }).collect();
             if arms.len() >= 3 {
+                // (the Korean way: a complex junction left empty, its roads cut back, for the author)
+                if self.osm_korean {
+                    let outs: Vec<f64> = arm_ends_world(doc, &arms).iter().map(|e| roads::heading_of(e.truncate() - centre.truncate())).collect();
+                    if let Some(why) = crate::osm_korean::complexity(&outs) {
+                        self.osm_left_empty.push((centre.truncate(), why));
+                        continue;
+                    }
+                }
                 let opts = style_options(doc, &styles, &arms, centre);
                 match crate::junction::make_with(doc, assets, &content, asphalt.as_deref(), centre, &arms, &opts) {
                     Ok(_) => {
@@ -1414,6 +1476,14 @@ impl Editor {
             skip.push((id1, id2));
             let arms: Vec<crate::junction::Arm> = arms.iter().flatten().map(|x| crate::junction::Arm { key: x.0, id: x.1, at_end: x.2 }).collect();
             if arms.len() >= 3 {
+                // (the Korean way: a complex junction left empty, its roads cut back, for the author)
+                if self.osm_korean {
+                    let outs: Vec<f64> = arm_ends_world(doc, &arms).iter().map(|e| roads::heading_of(e.truncate() - centre.truncate())).collect();
+                    if let Some(why) = crate::osm_korean::complexity(&outs) {
+                        self.osm_left_empty.push((centre.truncate(), why));
+                        continue;
+                    }
+                }
                 let opts = style_options(doc, &styles, &arms, centre);
                 match crate::junction::make_with(doc, assets, &content, asphalt.as_deref(), centre, &arms, &opts) {
                     Ok(_) => {
@@ -1665,5 +1735,158 @@ impl Editor {
             }
         }
         out
+    }
+}
+
+/// An underpass dug for an OSM road in a tunnel (the Korean way).
+pub(super) struct Cut<'a> {
+    road: &'a crate::osm::Road,
+    /// The walls' lines, each point with the height of the wall's line there.
+    walls: Vec<Vec<(DVec2, f64)>>,
+    /// The ground's samples round the cut as they were (grid x, y, height, metres along the
+    /// road, off it), and the walls' distance off the road's middle: the ground made again
+    /// once the road is laid (see `wall_underpasses`).
+    beside: Vec<(i64, i64, f32, f64, f64)>,
+    inner: f64,
+    s0: f64,
+    s1: f64,
+}
+
+impl Editor {
+    /// The ground dug out where an OSM road runs in a tunnel: down to the road's depth
+    /// between where its walls will stand, the ramps on both sides; the walls' lines (their
+    /// tops flush with the ground as it was).
+    fn dig_underpasses<'a>(&mut self, assets: &mut Assets, list: &'a [crate::osm::Road], towns: &crate::osm_korean::Towns) -> Vec<Cut<'a>> {
+        use crate::osm_korean::{point_at, project, tunnel_along, underpass_depth, UNDERPASS_RAMP, WALL_TOP};
+        let tunnels = self.osm_tunnels.clone();
+        let mut cuts = Vec::new();
+        if tunnels.is_empty() {
+            return cuts;
+        }
+        let cell = tile_size() / (TERRAIN_SAMPLES - 1) as f64;
+        let n = (TERRAIN_SAMPLES - 1) as i64;
+        let mut hist = History::default();
+        for r in list.iter().filter(|r| !r.class.is_track()) {
+            let Some((s0, s1)) = tunnels.iter().find_map(|t| tunnel_along(&r.points, t)) else { continue };
+            let rel = crate::osm_korean::road_type(r.rank, r.lanes, r.oneway, towns.road(&r.points));
+            let Some(half) = assets.spline(&rel).map(|m| m.half_width as f64) else { continue };
+            let Some(doc) = self.doc.as_mut() else { break };
+            let len = crate::osm_korean::line_length(&r.points);
+            let (a, b) = ((s0 - UNDERPASS_RAMP).max(0.0), (s1 + UNDERPASS_RAMP).min(len));
+            // the ground along the road's middle as it is, every metre
+            let axis: Vec<f64> = (0..=((b - a).ceil() as usize)).map(|i| doc.ground(point_at(&r.points, (a + i as f64).min(b)).0)).collect();
+            let axis_at = |s: f64| axis[((s - a).round().max(0.0) as usize).min(axis.len() - 1)];
+            // the walls: where the road is down more than a metre (shallower, the ground slopes down to it: a wall there stood up out of the junction's footway), beside it, flush with the ground
+            let inner = half + 0.35;
+            let mut walls = Vec::new();
+            for side in [-1.0, 1.0] {
+                let mut w = Vec::new();
+                let mut s = a;
+                while s <= b {
+                    if underpass_depth(s, s0, s1) > 1.0 {
+                        let (p, d) = point_at(&r.points, s);
+                        let q = p + DVec2::new(d.y, -d.x) * side * inner;
+                        w.push((q, doc.ground(q) - WALL_TOP));
+                    }
+                    s += 2.0;
+                }
+                walls.push(w);
+            }
+            // the ground: dug down between the walls; that beside them kept to be put back
+            let reach = inner + cell * std::f64::consts::SQRT_2 + 9.0;
+            let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
+            let mut s = a;
+            while s <= b {
+                let p = point_at(&r.points, s).0;
+                lo = lo.min(p);
+                hi = hi.max(p);
+                s += 2.0;
+            }
+            lo -= DVec2::splat(reach);
+            hi += DVec2::splat(reach);
+            let mut beside = Vec::new();
+            for gy in (lo.y / cell).floor() as i64..=(hi.y / cell).ceil() as i64 {
+                for gx in (lo.x / cell).floor() as i64..=(hi.x / cell).ceil() as i64 {
+                    let q = DVec2::new(gx as f64 * cell, gy as f64 * cell);
+                    let (s, off) = project(&r.points, q);
+                    let depth = underpass_depth(s, s0, s1);
+                    if s < a || s > b || off > reach || depth <= 0.3 {
+                        continue;
+                    }
+                    let Some(old) = world_sample(doc, gx, gy, n) else { continue };
+                    beside.push((gx, gy, old, s, off));
+                    if off <= inner {
+                        let z = (axis_at(s) - depth) as f32;
+                        set_world_sample(doc, &mut hist, gx, gy, n, old.min(z));
+                    }
+                }
+            }
+            log::info!("osm: underpass dug along {:.0} m of a road ({:.0} m in the tunnel)", b - a, s1 - s0);
+            cuts.push(Cut { road: r, walls, beside, inner, s0, s1 });
+        }
+        cuts
+    }
+
+    /// The walls of the underpasses dug, and the ground beside them as it was. How many.
+    fn wall_underpasses(&mut self, assets: &mut Assets, cuts: &[Cut]) -> usize {
+        let n = (TERRAIN_SAMPLES - 1) as i64;
+        let mut hist = History::default();
+        // the ground once the road is laid: under it as the road made it; within a cell's
+        // diagonal beyond the walls no higher than the road (the ground is drawn as triangles
+        // between its samples, 5 m apart: one from under the road up to the ground as it was
+        // rose through the footway in teeth), behind the walls then up to the ground as it was
+        let cell = tile_size() / (TERRAIN_SAMPLES - 1) as f64;
+        let diag = cell * std::f64::consts::SQRT_2 + 0.1;
+        if let Some(doc) = self.doc.as_mut() {
+            for c in cuts {
+                let road_z = |s: f64| doc.ground(crate::osm_korean::point_at(&c.road.points, s).0) + 0.12;
+                let fixed: Vec<(i64, i64, f32)> = c.beside.iter().filter(|b| b.4 > c.inner).map(|&(gx, gy, old, s, off)| {
+                    let low = road_z(s) - 0.3;
+                    let w = ((off - c.inner - diag) / 8.0).clamp(0.0, 1.0);
+                    let w = w * w * (3.0 - 2.0 * w);
+                    let h = low + (old as f64 - low) * w;
+                    // (where the road is barely down, near the ramps' ends, left as the roads made it)
+                    let deep = crate::osm_korean::underpass_depth(s, c.s0, c.s1);
+                    (gx, gy, if deep < 0.3 { f32::MAX } else { (h as f32).min(old) })
+                }).collect();
+                // (only ever taken down: a road or a junction's plate laid meanwhile brought the
+                // ground down to it, and the ground put up again buried it)
+                for (gx, gy, h) in fixed {
+                    let Some(now) = world_sample(doc, gx, gy, n) else { continue };
+                    if h < now {
+                        set_world_sample(doc, &mut hist, gx, gy, n, h);
+                    }
+                }
+            }
+        }
+        let wall = crate::osm_korean::WALL;
+        let Some(half) = assets.spline(wall).map(|m| m.half_width as f64) else { return 0 };
+        let mut made = 0;
+        for w in cuts.iter().flat_map(|c| &c.walls).filter(|w| w.len() >= 2) {
+            let pts: Vec<DVec2> = w.iter().map(|x| x.0).collect();
+            let segs = crate::osm::segments(&pts, crate::osm::Class::Street);
+            if segs.is_empty() {
+                continue;
+            }
+            let pieces = roads::split(&segs, 10.0);
+            let height = |p: DVec2| w.iter().min_by(|a, b| (a.0 - p).length().total_cmp(&(b.0 - p).length())).map(|x| x.1).unwrap_or(0.0);
+            let joints: Vec<DVec2> = std::iter::once(pieces[0].start).chain(pieces.iter().map(|p| p.end())).collect();
+            let zs: Vec<f64> = joints.iter().map(|j| height(*j)).collect();
+            let at: Vec<f64> = std::iter::once(0.0).chain(pieces.iter().scan(0.0, |acc, p| {
+                *acc += p.length;
+                Some(*acc)
+            })).collect();
+            let last = zs.len() - 1;
+            let given: Vec<(f64, f64)> = (0..=last).map(|i| {
+                let (a, b) = (i.saturating_sub(1), (i + 1).min(last));
+                let g = if b > a { (zs[b] - zs[a]) / (at[b] - at[a]).max(0.1) * 100.0 } else { 0.0 };
+                (zs[i], g)
+            }).collect();
+            let start = Anchor { pos: DVec3::new(joints[0].x, joints[0].y, zs[0]), heading: pieces[0].heading, ..Default::default() };
+            if self.lay_road_with(assets, wall, &pieces, zs[0], zs[last], start, None, half, Some(given)).is_some() {
+                made += 1;
+            }
+        }
+        made
     }
 }

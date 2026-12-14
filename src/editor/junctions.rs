@@ -383,6 +383,14 @@ impl Editor {
                 break;
             }
         }
+        // (the Korean way: a complex one left empty, its roads cut back, for the author)
+        if self.osm_korean && arms.len() >= 3 {
+            let outs: Vec<f64> = arm_ends_world(doc, &arms).iter().map(|e| roads::heading_of(e.truncate() - centre.truncate())).collect();
+            if let Some(why) = crate::osm_korean::complexity(&outs) {
+                self.osm_left_empty.push((centre.truncate(), why));
+                return;
+            }
+        }
         match arms.len() {
             // (a crossing piece stays a plate of its two arms)
             n if n >= 3 || (n == 2 && opts.mid_crossing) => match crate::junction::make_with(doc, assets, &content, asphalt.as_deref(), centre, &arms, &opts) {
