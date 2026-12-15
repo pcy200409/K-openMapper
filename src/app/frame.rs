@@ -872,6 +872,10 @@ impl App {
             }
             g.window.pre_present_notify();
             frame.present();
+            #[cfg(windows)]
+            if self.frames >= 3 {
+                g.gpu.startup_complete();
+            }
         }
         let title = match &self.ed.doc {
             Some(d) => format!("{}{} - openMapper", if d.is_dirty() { "• " } else { "" }, d.display_name()),

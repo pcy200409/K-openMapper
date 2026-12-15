@@ -6,7 +6,7 @@ version from this file.
 
 ## Unreleased
 
-## 0.3.13 - 2026-12-12
+## 0.3.14 - 2026-12-13
 
 ### Added
 - Select a junction to drag its numbered blue nodes directly on the map. Click a node to open
@@ -17,6 +17,9 @@ version from this file.
 - Join two selected paths with a new spline while keeping the original splines independent.
 
 ### Fixed
+- Windows now starts graphics drivers one at a time, trying DirectX 12 first in automatic
+  mode. If the editor exits before drawing its first frames, reopen it to try another
+  graphics backend. A successful fallback is remembered for subsequent starts (#178).
 - To reduce overlapping roads, the OSM generator can simplify dense groups of short ramps
   into one junction and adjust approaches near the map boundary.
 - **A corner's mitre is no longer cut short at 4**: the skew openMapper puts on two splines that
