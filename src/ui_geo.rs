@@ -530,6 +530,17 @@ impl GeoUi {
         self.job.is_some() || !self.queued.is_empty() || self.bake.is_some() || !self.loading.is_empty() || self.aerial_job.is_some()
     }
 
+    /// Waits until what is being loaded is laid on the map (scripted runs: the roads built
+    /// after it then lie on the ground it brought).
+    pub fn wait_loaded(&mut self, ed: &mut Editor, prefs: &Prefs) {
+        let start = std::time::Instant::now();
+        while self.job.is_some() && start.elapsed().as_secs() < 900 {
+            self.poll(ed, &prefs.geo);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        self.poll(ed, &prefs.geo);
+    }
+
     pub(crate) fn georef(&self) -> Option<Georef> {
         self.file.georef(omsi_map::world_coordinates(), ts())
     }
@@ -2029,6 +2040,11 @@ impl GeoUi {
             self.file.with_terrain = true;
             let keys: Vec<TileKey> = ed.doc.as_ref().map(|d| d.tiles.keys().copied().collect()).unwrap_or_default();
             self.load(ed, &prefs.geo, keys, true, true);
+        } else if parts.contains(&"terrain") {
+            // (the heights alone, no pictures)
+            self.file.with_terrain = true;
+            let keys: Vec<TileKey> = ed.doc.as_ref().map(|d| d.tiles.keys().copied().collect()).unwrap_or_default();
+            self.load(ed, &prefs.geo, keys, false, true);
         }
         self.touch();
     }

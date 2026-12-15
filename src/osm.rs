@@ -94,8 +94,142 @@ pub struct Way {
     /// Traffic one way only (`oneway`, a roundabout, a motorway): one carriageway of a
     /// dual road, a one-way street.
     pub oneway: bool,
+    /// How important it is and how many lanes it has (0: not said): see [`crate::osm_korean`].
+    pub rank: u8,
+    pub lanes: u8,
     pub nodes: Vec<i64>,
     pub geometry: Vec<(f64, f64)>,
+    /// A road in a tunnel (an underpass): built the Korean way dug into the ground, else left
+    /// out (see [`without_tunnels`]).
+    pub tunnel: bool,
+}
+
+/// The ways without the roads in tunnels (they run under the ground the map has).
+pub fn without_tunnels(ways: &[Way]) -> Vec<Way> {
+    ways.iter().filter(|w| !w.tunnel).cloned().collect()
+}
+
+/// A correction of OpenStreetMap's one-way streets: the run of a way from node `from` to
+/// node `to` is one way in that direction (`oneway`), or open both ways.
+#[derive(Clone, Debug)]
+pub struct OnewayFix {
+    pub from: i64,
+    pub to: i64,
+    pub oneway: bool,
+    /// Left out altogether (a way OpenStreetMap draws that the place does not have).
+    pub drop: bool,
+    pub name: String,
+}
+
+/// The corrections of a file: `{"runs": [{"from": node, "to": node, "oneway": true, "drop": false, "name": ".."}, ..]}`.
+pub fn oneway_fixes(path: &std::path::Path) -> Result<Vec<OnewayFix>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(v.get("runs")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            Some(OnewayFix {
+                from: r.get("from")?.as_i64()?,
+                to: r.get("to")?.as_i64()?,
+                oneway: r.get("oneway").and_then(|o| o.as_bool()).unwrap_or(true),
+                drop: r.get("drop").and_then(|o| o.as_bool()).unwrap_or(false),
+                name: r.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+            })
+        })
+        .collect())
+}
+
+/// A place to leave empty (a file's `"empty"`): no junction plate made there, no building
+/// stood there; its outline (latitude, longitude).
+#[derive(Clone, Debug)]
+pub struct EmptyArea {
+    pub name: String,
+    pub poly: Vec<(f64, f64)>,
+}
+
+/// The places to leave empty of a file: `{"empty": [{"name": "..", "poly": [[lat, lon], ..]}
+/// or {"name": "..", "at": [lat, lon], "radius": m}, ..]}` (a circle as a polygon of 16 sides).
+pub fn empty_areas(path: &std::path::Path) -> Result<Vec<EmptyArea>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let pair = |p: &serde_json::Value| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?));
+    Ok(v.get("empty")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let name = r.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+            let poly: Vec<(f64, f64)> = match (r.get("poly").and_then(|p| p.as_array()), r.get("at").and_then(pair), r.get("radius").and_then(|x| x.as_f64())) {
+                (Some(p), _, _) => p.iter().filter_map(pair).collect(),
+                (None, Some((la, lo)), Some(m)) => (0..16)
+                    .map(|i| {
+                        let a = i as f64 / 16.0 * std::f64::consts::TAU;
+                        (la + m * a.sin() / 111_000.0, lo + m * a.cos() / (111_000.0 * la.to_radians().cos()))
+                    })
+                    .collect(),
+                _ => return None,
+            };
+            (poly.len() >= 3).then_some(EmptyArea { name, poly })
+        })
+        .collect())
+}
+
+/// Whether `p` lies inside the polygon `poly`.
+pub fn inside(poly: &[DVec2], p: DVec2) -> bool {
+    let mut odd = false;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+/// The ways with `fixes` made: a way with both nodes of a run cut there, the run between them
+/// one way from `from` to `to` (turned round if the way runs the other way), open both ways,
+/// or left out.
+/// And the runs found on no way.
+pub fn fix_oneway(ways: &[Way], fixes: &[OnewayFix]) -> (Vec<Way>, Vec<OnewayFix>) {
+    let mut used = vec![false; fixes.len()];
+    let mut out = Vec::with_capacity(ways.len());
+    for w in ways {
+        let pos = |n: i64| w.nodes.iter().position(|&m| m == n);
+        // (the runs on this way: its first and last node's places, in the way's order)
+        let runs: Vec<(usize, usize, usize)> = fixes.iter().enumerate().filter_map(|(k, f)| Some((k, pos(f.from)?, pos(f.to)?))).filter(|r| r.1 != r.2).collect();
+        if runs.is_empty() || w.class.is_track() {
+            out.push(w.clone());
+            continue;
+        }
+        let mut cuts: Vec<usize> = runs.iter().flat_map(|r| [r.1, r.2]).chain([0, w.nodes.len() - 1]).collect();
+        cuts.sort();
+        cuts.dedup();
+        for c in cuts.windows(2) {
+            let (a, b) = (c[0], c[1]);
+            let mut piece = Way { nodes: w.nodes[a..=b].to_vec(), geometry: w.geometry[a..=b].to_vec(), ..w.clone() };
+            if let Some(&(k, i, j)) = runs.iter().rev().find(|r| r.1.min(r.2) <= a && b <= r.1.max(r.2)) {
+                used[k] = true;
+                if fixes[k].drop {
+                    continue;
+                }
+                piece.oneway = fixes[k].oneway;
+                if fixes[k].oneway && i > j {
+                    piece.nodes.reverse();
+                    piece.geometry.reverse();
+                }
+            }
+            out.push(piece);
+        }
+    }
+    let missed = fixes.iter().zip(&used).filter(|u| !u.1).map(|u| u.0.clone()).collect();
+    (out, missed)
+}
+
+/// The roads in tunnels, in world coordinates.
+pub fn tunnels(ways: &[Way], to_world: impl Fn(f64, f64) -> DVec2) -> Vec<Vec<DVec2>> {
+    ways.iter().filter(|w| w.tunnel).map(|w| w.geometry.iter().map(|g| to_world(g.0, g.1)).collect()).collect()
 }
 
 /// The Overpass query for the roads and bus stops within a box (south, west, north, east).
@@ -136,8 +270,10 @@ pub fn parse(body: &str) -> Result<Vec<Way>, String> {
         }
         let tag = |k: &str| e.get("tags").and_then(|t| t.get(k)).and_then(|v| v.as_str()).unwrap_or("");
         let Some(class) = Class::of(tag("highway")).or_else(|| Class::of_railway(tag("railway"))) else { continue };
-        // (a tunnel runs under the ground the map has: not built on it)
-        if tag("tunnel") == "yes" {
+        // (a tunnel runs under the ground the map has: a railway's not built on it, a road's
+        // marked, an underpass the Korean way)
+        let tunnel = tag("tunnel") == "yes";
+        if tunnel && class.is_track() {
             continue;
         }
         let oneway = matches!(tag("oneway"), "yes" | "1" | "true") || tag("junction") == "roundabout" || tag("highway") == "motorway";
@@ -146,7 +282,8 @@ pub fn parse(body: &str) -> Result<Vec<Way>, String> {
         if nodes.len() < 2 || nodes.len() != geometry.len() {
             continue;
         }
-        out.push(Way { class, oneway, nodes, geometry });
+        let rank = if class.is_track() { 4 } else { crate::osm_korean::rank_of(tag("highway")) };
+        out.push(Way { class, oneway, rank, lanes: crate::osm_korean::lanes_of(tag("lanes")), nodes, geometry, tunnel });
     }
     Ok(out)
 }
@@ -157,6 +294,9 @@ pub struct Road {
     pub class: Class,
     pub oneway: bool,
     pub points: Vec<DVec2>,
+    /// How important it is and how many lanes it has (0: not said), for the Korean road types.
+    pub rank: u8,
+    pub lanes: u8,
 }
 
 /// The ways put into world coordinates (`to_world`), the parts outside the map (`inside`)
@@ -188,7 +328,7 @@ pub fn roads(ways: &[Way], to_world: impl Fn(f64, f64) -> DVec2, inside: impl Fn
         id
     };
     for w in ways {
-        let kind = Kind { class: w.class, oneway: w.oneway };
+        let kind = Kind { class: w.class, oneway: w.oneway, rank: w.rank, lanes: w.lanes };
         let mut run: Vec<i64> = Vec::new();
         for (i, n) in w.nodes.iter().enumerate() {
             let p = at[n];
@@ -221,6 +361,8 @@ pub fn roads(ways: &[Way], to_world: impl Fn(f64, f64) -> DVec2, inside: impl Fn
 struct Kind {
     class: Class,
     oneway: bool,
+    rank: u8,
+    lanes: u8,
 }
 
 /// The heading (degrees) from `a` to `b`.
@@ -255,6 +397,10 @@ fn join(mut parts: Vec<(Kind, Vec<i64>)>, at: &HashMap<i64, DVec2>) -> Vec<(Kind
                 for b in a + 1..e.len() {
                     let ((i, ie), (j, je)) = (e[a], e[b]);
                     if i == j || parts[i].0 != parts[j].0 {
+                        continue;
+                    }
+                    // (one-way ways only one after the other, not head to head)
+                    if parts[i].0.oneway && ie == je {
                         continue;
                     }
                     // way i arriving at the node, way j leaving it
@@ -332,7 +478,7 @@ fn order(parts: Vec<(Kind, Vec<i64>)>, at: &HashMap<i64, DVec2>) -> Vec<Road> {
     out.into_iter()
         .map(|i| {
             let (kind, nodes) = &parts[i];
-            Road { class: kind.class, oneway: kind.oneway, points: nodes.iter().map(|n| at[n]).collect() }
+            Road { class: kind.class, oneway: kind.oneway, points: nodes.iter().map(|n| at[n]).collect(), rank: kind.rank, lanes: kind.lanes }
         })
         .collect()
 }
@@ -430,9 +576,55 @@ pub fn segments(points: &[DVec2], class: Class) -> Vec<Seg> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_run_of_a_way_made_one_way() {
+        let w = way(Class::Street, &[1, 2, 3, 4, 5], &[(0.0, 0.0), (0.0, 1.0), (0.0, 2.0), (0.0, 3.0), (0.0, 4.0)]);
+        let fixes = [
+            OnewayFix { from: 1, to: 2, oneway: true, drop: false, name: String::new() },
+            OnewayFix { from: 5, to: 4, oneway: true, drop: false, name: String::new() },
+            OnewayFix { from: 2, to: 4, oneway: false, drop: false, name: String::new() },
+            OnewayFix { from: 7, to: 8, oneway: true, drop: false, name: String::new() },
+        ];
+        let (cut, _) = fix_oneway(&[way(Class::Street, &[1, 2, 3], &[(0.0, 0.0), (0.0, 1.0), (0.0, 2.0)])], &[OnewayFix { from: 2, to: 3, oneway: false, drop: true, name: String::new() }]);
+        assert_eq!(cut.iter().map(|w| w.nodes.clone()).collect::<Vec<_>>(), vec![vec![1, 2]], "a run left out");
+        let (out, missed) = fix_oneway(&[w], &fixes);
+        let runs: Vec<(Vec<i64>, bool)> = out.iter().map(|w| (w.nodes.clone(), w.oneway)).collect();
+        assert_eq!(runs, vec![(vec![1, 2], true), (vec![2, 3, 4], false), (vec![5, 4], true)]);
+        assert_eq!(missed.len(), 1);
+        assert_eq!(out[2].geometry[0], (0.0, 4.0), "turned round with its nodes");
+    }
+
+    #[test]
+    fn a_place_left_empty_read_as_a_polygon_or_a_circle() {
+        let dir = std::env::temp_dir().join(format!("om_empty_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("fix.json");
+        std::fs::write(&f, r#"{"empty": [{"name": "a", "poly": [[0, 0], [0, 1], [1, 1]]}, {"name": "b", "at": [36.2, 127.0], "radius": 30}, {"name": "c"}]}"#).unwrap();
+        let e = empty_areas(&f).unwrap();
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[1].poly.len(), 16);
+        let sq = [DVec2::new(0.0, 0.0), DVec2::new(10.0, 0.0), DVec2::new(10.0, 10.0), DVec2::new(0.0, 10.0)];
+        assert!(inside(&sq, DVec2::new(5.0, 5.0)) && !inside(&sq, DVec2::new(15.0, 5.0)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_way_ways_head_to_head_not_joined() {
+        let mut a = way(Class::Street, &[1, 2], &[(0.0, 0.0), (0.0, 0.001)]);
+        let mut b = way(Class::Street, &[3, 2], &[(0.0, 0.002), (0.0, 0.001)]);
+        a.oneway = true;
+        b.oneway = true;
+        let r = roads(&[a.clone(), b], |la, lo| DVec2::new(lo * 1e5, la * 1e5), |_| true);
+        assert_eq!(r.len(), 2);
+        let c = way(Class::Street, &[2, 3], &[(0.0, 0.001), (0.0, 0.002)]);
+        let c = Way { oneway: true, ..c };
+        let r = roads(&[a, c], |la, lo| DVec2::new(lo * 1e5, la * 1e5), |_| true);
+        assert_eq!(r.len(), 1);
+    }
+
     fn way(class: Class, nodes: &[i64], pts: &[(f64, f64)]) -> Way {
         // (the "latitude and longitude" here are world metres: the test's to_world is plain)
-        Way { class, oneway: false, nodes: nodes.to_vec(), geometry: pts.to_vec() }
+        Way { class, oneway: false, rank: 3, lanes: 0, nodes: nodes.to_vec(), geometry: pts.to_vec(), tunnel: false }
     }
 
     #[test]

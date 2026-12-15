@@ -397,6 +397,11 @@ pub(crate) fn norm_asset_key(rel: &str) -> String {
 }
 
 impl Assets {
+    /// The content folder and the OMSI 2 installation, where files are looked for in turn.
+    pub fn roots(&self) -> [PathBuf; 2] {
+        [self.content.clone(), self.omsi.clone()]
+    }
+
     pub fn new(omsi: PathBuf, content: PathBuf) -> Assets {
         let (tx, wrx) = mpsc::channel::<Req>();
         let (wtx, rx) = mpsc::channel::<Resp>();

@@ -78,7 +78,7 @@ pub fn lay(ed: &mut Editor, assets: &mut Assets, roots: &crate::install::Roots, 
         for (pts, tram) in &r.tracks {
             let class = if *tram { crate::osm::Class::Tram } else { crate::osm::Class::Rail };
             for run in pts.split(|p| !tiles.contains(&tile_of(*p))).filter(|run| run.len() >= 2) {
-                list.push(crate::osm::Road { class, oneway: false, points: run.to_vec() });
+                list.push(crate::osm::Road { class, oneway: false, points: run.to_vec(), rank: 4, lanes: 0 });
             }
         }
         let types: Vec<(crate::osm::Class, String)> = [(crate::osm::Class::Tram, &cat.tram_track), (crate::osm::Class::Rail, &cat.rail_track)].into_iter().filter_map(|(c, t)| t.clone().map(|t| (c, t))).collect();
@@ -170,10 +170,10 @@ pub fn lay(ed: &mut Editor, assets: &mut Assets, roots: &crate::install::Roots, 
         let bus: Vec<(DVec2, String)> = plan.stops.iter().filter(|s| !s.tram).map(|s| (s.at, s.name.clone())).collect();
         let tram: Vec<(DVec2, String)> = plan.stops.iter().filter(|s| s.tram).map(|s| (s.at, s.name.clone())).collect();
         if let Some(rel) = &cat.bus_stop {
-            rep.stops += ed.place_osm_stops(assets, &bus, rel);
+            rep.stops += ed.place_osm_stops(assets, &bus, rel, &[]);
         }
         if let Some(rel) = &cat.tram_stop {
-            rep.stops += ed.place_osm_stops(assets, &tram, rel);
+            rep.stops += ed.place_osm_stops(assets, &tram, rel, &[]);
         }
     }
     ed.history.merge_since(mark, tr("Map generator", "Генератор карты"));

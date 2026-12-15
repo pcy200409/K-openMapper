@@ -962,3 +962,20 @@ fn all_four_footways_follow_the_kerbs_at_a_crossroads() {
     }
     assert_eq!(checked, walks.len());
 }
+
+/// Two arms leaving side by side (a merge) part at a gore: the roadway runs on between them
+/// with no footway round that corner, and the gore is painted.
+#[test]
+fn a_merge_parts_at_a_painted_gore() {
+    let side = || vec![SideProfile { texture: None, points: vec![(0.0, 0.0, 0.0, 0.2), (0.0, 0.15, 0.1, 0.2), (2.0, 0.15, 0.5, 0.2)] }];
+    let arm = |end: DVec2, out: f64| ArmGeo { end: DVec3::new(end.x, end.y, 0.0), out, right_w: 3.0, left_w: 3.0, right: side(), left: side(), v0: 0.0, vdir: 1.0, road_tex: None, road_z: 0.0 };
+    // a road out east, two out west 30 degrees apart
+    let arms = vec![arm(DVec2::new(15.0, 0.0), 90.0), arm(DVec2::new(-15.0, 4.0), 285.0), arm(DVec2::new(-15.0, -4.0), 255.0)];
+    let g = gores(&arms, DVec3::ZERO);
+    assert_eq!(g.len(), 1, "one gore, between the two going west");
+    let [p, q, nose] = g[0].2;
+    assert!(nose.x > p.x.min(q.x), "the nose inward of the arms' ends: {nose:?}");
+    let plain = junction_mesh_with(&arms, DVec3::ZERO, None, 8.0, 0.0, false);
+    let gored = junction_mesh_with(&arms, DVec3::ZERO, None, 8.0, 0.0, true);
+    assert!(gored.tris.len() < plain.tris.len(), "no footway round the gore's corner");
+}
