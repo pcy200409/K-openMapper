@@ -6072,3 +6072,23 @@ Road ends out of plates	판 밖으로 도로 끝 빼기
 Loose road ends joined	남은 도로 끝 잇기
 Places left empty	비워 둘 자리
 a place asked to be left empty	비워 두라고 한 자리
+no MOCT_LINK.shp in it (the national standard node-link of its.go.kr)	안에 MOCT_LINK.shp 가 없습니다 (its.go.kr 표준노드링크)
+not in EPSG:5186 (Korea 2000, central belt 2010) as the node-link is	표준노드링크 좌표계 EPSG:5186(중부원점 2010)이 아닙니다
+not a shapefile	SHP 파일이 아닙니다
+its .dbf is missing	.dbf 파일이 없습니다
+no LANES column	LANES 칸이 없습니다
+node-link links:	노드링크 링크:
+roads matched	맞춘 도로
+lanes changed	차로수 바꿈
+made one-way	일방통행으로
+one-way the other way in the node-link, left	노드링크와 일방 방향 반대(그대로 둠)
+The node-link has no road on the map's place (it covers South Korea only)	맵 자리에 노드링크 도로가 없습니다 (남한만 있음)
+Lanes and one-way streets from OpenStreetMap again	차로수·일방을 다시 OpenStreetMap 것으로
+From VWorld	브이월드에서
+South Korea's building register (VWorld): every building's outline with its floors and use, where OpenStreetMap has few	브이월드 건물정보(건축물대장): 건물마다 윤곽·층수·용도. OpenStreetMap에 건물이 적은 곳에
+Enter your VWorld key first: Real place > Keys for more sources (issued for http://localhost at vworld.kr)	먼저 브이월드 키를 넣으세요: 실제 장소 > 다른 소스 키 (vworld.kr 에서 http://localhost 로 발급)
+lanes from	차로수 출처:
+lanes and one-way streets from OpenStreetMap	차로수·일방: OpenStreetMap
+From the node-link…	표준노드링크에서…
+South Korea's national standard node-link (its.go.kr, its zip, folder or MOCT_LINK.shp): the roads' lanes and one-way streets as it has them, OpenStreetMap's shapes and junctions kept	국가 표준노드링크(its.go.kr 의 zip·폴더·MOCT_LINK.shp): 도로 차로수와 일방통행을 노드링크대로. 도로 모양과 교차로는 OpenStreetMap 그대로
+The national standard node-link (zip or MOCT_LINK.shp)	국가 표준노드링크 (zip 또는 MOCT_LINK.shp)

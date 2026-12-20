@@ -75,6 +75,7 @@ mod osm_korean;
 mod osm_green;
 mod osm_lines;
 mod osm_water;
+mod kr_public;
 mod cjunction;
 mod parallel;
 mod path_rules;

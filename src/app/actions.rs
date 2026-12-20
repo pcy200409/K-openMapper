@@ -473,6 +473,7 @@ impl App {
                 self.lib.poll();
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
+            self.osm.kr.key = self.prefs.geo.key(crate::geo::sources::VWORLD).map(str::to_string);
             self.osm.scripted(&self.ed, &self.lib, self.geo.georef(), &t);
         }
         // OPENMAPPER_TRAFFIC=day|groups|lists|depots[,make][,stops|routes]: the Traffic and AI

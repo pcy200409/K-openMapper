@@ -70,6 +70,8 @@ pub struct OsmUi {
     /// number when made): worked out once, not each frame.
     derived: Option<((usize, u64), std::rc::Rc<Derived>)>,
     downloads: u64,
+    /// South Korea's public data: the VWorld building register, the node-link's lanes.
+    pub kr: crate::kr_public::KrUi,
 }
 
 /// The downloaded things within the map, in world coordinates.
@@ -139,7 +141,8 @@ impl Default for OsmUi {
             with_buildings: false,
             building_dirs: Vec::new(),
             extrude: true,
-            korean: false,
+            // (K-openMapper: the Korean road and building packs by default)
+            korean: true,
             bus_only: false,
             bus_src: None,
             bus_lines: Vec::new(),
@@ -158,6 +161,7 @@ impl Default for OsmUi {
             build: None,
             derived: None,
             downloads: 0,
+            kr: Default::default(),
         }
     }
 }
@@ -234,6 +238,7 @@ impl OsmUi {
                     }
                     self.status = Some((text, !missed.is_empty()));
                     self.ways = Some(w);
+                    self.kr.downloaded();
                     self.stops = st;
                     self.lines = li;
                     self.downloads += 1;
@@ -271,10 +276,28 @@ impl OsmUi {
                 Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
             }
         }
+        match self.kr.poll(ctx) {
+            Some(Ok((w, text))) => {
+                self.status = Some((text, false));
+                self.ways = Some(w);
+                self.roads = None;
+                self.downloads += 1;
+            }
+            Some(Err(e)) => {
+                self.status = Some((e, true));
+                if let Some(w) = self.kr.raw_ways.take() {
+                    self.ways = Some(w);
+                    self.roads = None;
+                    self.downloads += 1;
+                }
+            }
+            None => {}
+        }
         if let Some(rx) = &self.brx {
             match rx.try_recv() {
                 Ok(Ok(b)) => {
-                    self.status = Some((format!("{} {}", b.len(), tr("buildings read from the file", "зданий прочитано из файла")), false));
+                    let from = if self.building_src.as_deref() == Some(std::path::Path::new("VWorld")) { tr("buildings read from VWorld", "зданий прочитано из VWorld") } else { tr("buildings read from the file", "зданий прочитано из файла") };
+                    self.status = Some((format!("{} {}", b.len(), from), false));
                     self.buildings = b;
                     self.downloads += 1;
                     self.brx = None;
@@ -360,6 +383,8 @@ impl OsmUi {
             let Some((_, roads)) = &self.roads else { return };
             ui.add_space(6.0);
             crate::ui::check(ui, &mut self.korean, tr("Build the Korean way", "Строить по-корейски")).on_hover_text(tr("Each road of the Korean Road Package for how many lanes OpenStreetMap gives it (no road type to choose); a junction made only where it is simple (three or four arms, one road straight through, the others across it), a complex one left empty with its roads cut back, for you to make; buildings from the Korean building packs where one fits well", "Каждая дорога из Korean Road Package по числу полос из OpenStreetMap (тип выбирать не нужно); перекрёсток только там, где он простой (три-четыре ветви, одна дорога насквозь, остальные поперёк), сложный оставляется пустым с обрезанными дорогами, чтобы сделать его вручную; здания из корейских наборов, где модель хорошо подходит"));
+            // (South Korea's node-link: the lanes and one-way streets OpenStreetMap does not say)
+            self.kr.roads_row(ui, self.ways.as_ref(), bbox(ed, &g));
             ui.horizontal(|ui| {
                 let was = self.bus_only;
                 crate::ui::check(ui, &mut self.bus_only, tr("Only where the buses go", "Только где ходят автобусы")).on_hover_text(tr("Only the roads the buses go along (the rest of the streets left out), and the buildings only beside them, within 45 m: the bus routes from a GeoJSON file of their lines, or with none, OpenStreetMap's", "Только дороги, по которым ходят автобусы (остальные улицы пропускаются), и здания только рядом с ними, в пределах 45 м: маршруты из файла GeoJSON с их линиями, а без него из OpenStreetMap"));
@@ -511,6 +536,11 @@ impl OsmUi {
                         self.status = Some((tr("Reading the buildings…", "Чтение зданий…").to_string(), false));
                     }
                 }
+                if let Some(rx) = self.kr.buildings_button(ui, bbox(ed, &g), self.brx.is_none()) {
+                    self.building_src = Some(std::path::PathBuf::from("VWorld"));
+                    self.brx = Some(rx);
+                    self.status = Some((tr("Reading the buildings…", "Чтение зданий…").to_string(), false));
+                }
                 if self.building_src.is_some() && self.brx.is_none() && icons::small(ui, Icon::Close, tr("Back to OpenStreetMap's", "Вернуть из OpenStreetMap")).clicked() {
                     self.building_src = None;
                     self.buildings = self.osm_buildings.clone();
@@ -656,6 +686,21 @@ impl OsmUi {
                     }
                     None => w,
                 };
+                // (OPENMAPPER_NODELINK: South Korea's node-link (zip, folder or MOCT_LINK.shp) for
+                // the roads' lanes and one-way streets)
+                let w = match std::env::var_os("OPENMAPPER_NODELINK") {
+                    Some(p) => match crate::kr_public::correct_from(std::path::Path::new(&p), &w, b) {
+                        Ok((w, text)) => {
+                            log::info!("osm: {text}");
+                            w
+                        }
+                        Err(e) => {
+                            log::warn!("node-link: {e}");
+                            w
+                        }
+                    },
+                    None => w,
+                };
                 let tunnels = if korean { osm::tunnels(&w, |la, lo| g.world(la, lo)) } else { Vec::new() };
                 let w = if korean { w } else { osm::without_tunnels(&w) };
                 let roads = osm::roads(&w, |la, lo| g.world(la, lo), |p| doc.tiles.contains_key(&tile_of(p)));
@@ -679,7 +724,18 @@ impl OsmUi {
                         let dirs: Vec<String> = d.split(',').map(|x| x.trim().to_string()).filter(|x| x != "-" && !x.eq_ignore_ascii_case("korean")).collect();
                         let dirs = building_dirs(&dirs, korean || d.split(',').any(|x| x.trim().eq_ignore_ascii_case("korean")));
                         // (OPENMAPPER_BUILDINGS_FROM: a GeoJSON file or folder in place of OpenStreetMap's)
+                        // (`vworld`: the Korean building register with the VWorld key)
                         let o = match std::env::var_os("OPENMAPPER_BUILDINGS_FROM") {
+                            Some(p) if p.eq_ignore_ascii_case("vworld") => match &self.kr.key {
+                                Some(k) => crate::kr_public::vworld_buildings(k, b).unwrap_or_else(|e| {
+                                    log::warn!("buildings: {e}");
+                                    Vec::new()
+                                }),
+                                None => {
+                                    log::warn!("buildings: no VWorld key entered");
+                                    Vec::new()
+                                }
+                            },
                             Some(p) => crate::osm_buildings::load(std::path::Path::new(&p), Some(b)).unwrap_or_else(|e| {
                                 log::warn!("buildings: {e}");
                                 Vec::new()

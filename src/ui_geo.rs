@@ -1813,7 +1813,8 @@ impl GeoUi {
         ui.collapsing(tr("Keys for more sources (optional)", "Ключи для других источников (необязательно)"), |ui| {
             ui.label(RichText::new(tr("Everything works without a key. With your own free key these may be sharper in some places; the key stays on this computer.", "Всё работает без ключа. С вашим бесплатным ключом эти источники местами чётче; ключ остаётся на этом компьютере.")).color(pal().text_dim));
             let mut changed = false;
-            for s in sources::builtin().into_iter().filter(|s| s.needs_key) {
+            // (the user's own sources asking for {key} too: else their key had nowhere to go)
+            for s in prefs.geo.all().into_iter().filter(|s| s.needs_key) {
                 let name = if s.kind == Kind::Google { tr("Google satellite (needs your API key)", "Google спутник (нужен ваш API-ключ)").to_string() } else { s.name.clone() };
                 ui.horizontal(|ui| {
                     ui.label(name);

@@ -68,6 +68,9 @@ pub const GOOGLE: &str = "Google satellite";
 /// The map as the OpenStreetMap site draws it (streets, names, signs), in place of a picture from the air.
 pub const OSM_STANDARD: &str = "OpenStreetMap map (vector)";
 pub const TERRARIUM: &str = "AWS Terrain Tiles";
+/// Korea's own aerial photographs (VWorld, the land ministry's): about 25 cm a pixel over South
+/// Korea, with a free key. The same key reads the Korean building register in the OSM builder.
+pub const VWORLD: &str = "VWorld aerial (Korea)";
 /// The cache folder of Google's sessions.
 pub const GOOGLE_SESSION_DIR: &str = "google-sessions";
 
@@ -101,6 +104,9 @@ pub fn builtin() -> Vec<Source> {
         Source { kind: Kind::OsmMap, ..base(OSM_STANDARD, "", "© OpenStreetMap contributors, ODbL", 19) },
         keyed(GOOGLE, "https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session={session}&key={key}", "Google", 22, Kind::Google, "https://console.cloud.google.com/apis/library/tile.googleapis.com", 256),
         keyed("Mapbox Satellite", "https://api.mapbox.com/v4/mapbox.satellite/{z}/{x}/{y}@2x.jpg90?access_token={key}", "© Mapbox © OpenStreetMap contributors © Maxar", 21, Kind::Imagery, "https://account.mapbox.com/access-tokens/", 512),
+        // (a key issued for the service address http://localhost; tiles answer without a Referer.
+        // Over North Korea it has only blurred pictures enlarged: there Esri is sharper)
+        Source { bounds: Some([124.5, 33.0, 131.0, 38.65]), resolution: 0.25, ortho: true, ..keyed(VWORLD, "https://api.vworld.kr/req/wmts/1.0.0/{key}/Satellite/{z}/{y}/{x}.jpeg", "© 국토교통부 VWorld", 19, Kind::Imagery, "https://www.vworld.kr/dev/v4api.do", 256) },
         keyed("MapTiler Satellite", "https://api.maptiler.com/tiles/satellite-v2/{z}/{x}/{y}.jpg?key={key}", "© MapTiler © OpenStreetMap contributors", 20, Kind::Imagery, "https://cloud.maptiler.com/account/keys/", 256),
         ortho("Berlin TrueDOP 2024", &wms("https://gdi.berlin.de/services/wms/truedop_2024", "truedop_2024"), "© Geoportal Berlin, TrueDOP 2024, dl-de/zero-2.0", "https://www.govdata.de/dl-de/zero-2-0", [13.08, 52.33, 13.77, 52.68], 0.2, true),
         ortho("Brandenburg DOP20", &wms("https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms", "bebb_dop20c"), "© GeoBasis-DE/LGB, dl-de/by-2-0", "https://www.govdata.de/dl-de/by-2-0", [11.26, 51.35, 14.77, 53.56], 0.2, true),
