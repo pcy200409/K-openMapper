@@ -363,21 +363,63 @@ fn place_of<'a>(roots: &'a Roots, path: &Path) -> Option<(&'a Path, bool, Kind)>
 }
 
 fn scan(dirs: Vec<(PathBuf, bool)>, tx: mpsc::Sender<ScanMsg>, stop: &AtomicBool) {
+    // what the last scan read, kept on disk: a file not changed since (its time and size) is
+    // not read again. Reading every object and spline of a big installation (a hundred
+    // thousand files and more) took ten minutes at each start.
+    let cache_file = dirs.iter().find(|d| d.1).map(|d| d.0.join("openMapper").join("catalogue.cache"));
+    let cache = cache_file.as_deref().map(cache::load).unwrap_or_default();
+    let mut kept: Vec<(Stamp, Asset)> = Vec::new();
+    let (mut reused, mut read) = (0usize, 0usize);
+    let started = std::time::Instant::now();
     for (root, from_content) in dirs {
         for (sub, ext, kind) in [("Splines", "sli", Kind::Spline), ("Sceneryobjects", "sco", Kind::Object)] {
             let Some(base) = find_child(&root, sub) else { continue };
             let mut files = Vec::new();
             walk(&base, ext, &mut files, stop);
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            // (each file's asset from the cache, or read anew: those in parallel)
+            let mut found: Vec<Option<(Stamp, Asset)>> = files.iter().map(|(f, st)| {
+                let rel = f.strip_prefix(&root).ok()?.to_string_lossy().replace('/', "\\").to_lowercase();
+                cache.get(&(rel, from_content)).filter(|c| c.0 == *st).cloned()
+            }).collect();
+            let todo: Vec<usize> = (0..files.len()).filter(|&i| found[i].is_none()).collect();
+            reused += files.len() - todo.len();
+            read += todo.len();
+            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8);
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let fresh: Vec<Vec<(usize, Asset)>> = std::thread::scope(|sc| {
+                let hs: Vec<_> = (0..threads).map(|_| sc.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let k = next.fetch_add(1, Ordering::Relaxed);
+                        if k >= todo.len() || stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let i = todo[k];
+                        if let Some(a) = describe(&root, &files[i].0, kind, from_content) {
+                            out.push((i, a));
+                        }
+                    }
+                    out
+                })).collect();
+                hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+            });
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            for (i, a) in fresh.into_iter().flatten() {
+                found[i] = Some((files[i].1, a));
+            }
+            // (in the files' order: the content folder's copy comes first and hides the
+            // installation's)
             let mut batch = Vec::new();
-            for f in files {
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
-                if let Some(a) = describe(&root, &f, kind, from_content) {
-                    batch.push(a);
-                }
+            for (st, a) in found.into_iter().flatten() {
+                batch.push(a.clone());
+                kept.push((st, a));
                 // (nobody listens any more: another scan took this one's place)
-                if batch.len() >= 64 && tx.send(ScanMsg::Found(std::mem::take(&mut batch))).is_err() {
+                if batch.len() >= 4096 && tx.send(ScanMsg::Found(std::mem::take(&mut batch))).is_err() {
                     return;
                 }
             }
@@ -386,7 +428,161 @@ fn scan(dirs: Vec<(PathBuf, bool)>, tx: mpsc::Sender<ScanMsg>, stop: &AtomicBool
             }
         }
     }
+    log::info!("catalogue: {} files, {reused} as read before, {read} read now ({:.1} s)", reused + read, started.elapsed().as_secs_f32());
+    if let Some(f) = &cache_file {
+        if read > 0 || kept.len() != cache.len() {
+            cache::save(f, &kept);
+        }
+    }
     let _ = tx.send(ScanMsg::Done);
+}
+
+/// When a file was last written and its size: whether it changed since it was read.
+type Stamp = (u64, u64);
+
+fn stamp(m: &std::fs::Metadata) -> Stamp {
+    let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    (t, m.len())
+}
+
+/// The catalogue as the last scan read it, on disk: one line a file.
+mod cache {
+    use super::*;
+
+    const HEAD: &str = "openMapper catalogue 1";
+
+    fn cat(c: Category) -> u8 {
+        match c {
+            Category::Objects => 0,
+            Category::Trees => 1,
+            Category::Stops => 2,
+            Category::Junctions => 3,
+            Category::Roads => 4,
+            Category::Tracks => 5,
+            Category::Paths => 6,
+            Category::Decoration => 7,
+            Category::Technical => 8,
+        }
+    }
+
+    fn cat_of(n: u8) -> Option<Category> {
+        Some(match n {
+            0 => Category::Objects,
+            1 => Category::Trees,
+            2 => Category::Stops,
+            3 => Category::Junctions,
+            4 => Category::Roads,
+            5 => Category::Tracks,
+            6 => Category::Paths,
+            7 => Category::Decoration,
+            8 => Category::Technical,
+            _ => return None,
+        })
+    }
+
+    /// (no tabs or line breaks in a field)
+    fn clean(s: &str) -> String {
+        s.replace(['\t', '\n', '\r', '\u{1}', '\u{2}'], " ")
+    }
+
+    fn line((st, a): &(Stamp, Asset)) -> String {
+        let flags = [a.from_content, a.is_bus_stop, a.is_entry_point, a.is_car_park, a.abs_height, a.lamp, a.light_head, a.light_program].iter().map(|b| if *b { '1' } else { '0' }).collect::<String>();
+        let helpers = a.helpers.iter().map(|h| format!("{}\u{2}{}\u{2}{}\u{2}{}\u{2}{}\u{2}{}\u{2}{}", clean(&h.spline), h.x, h.y, h.z, h.heading, h.length, h.radius)).collect::<Vec<_>>().join("\u{1}");
+        let paths = a.spline_paths.iter().map(|(k, d)| format!("{k},{d}")).collect::<Vec<_>>().join(";");
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{},{},{}\t{}\t{}\n",
+            st.0,
+            st.1,
+            if a.kind == Kind::Object { 'o' } else { 's' },
+            clean(&a.rel),
+            clean(&a.name),
+            clean(&a.dir),
+            cat(a.category),
+            clean(&a.haystack),
+            flags,
+            a.paths,
+            a.half_width,
+            a.lanes.0,
+            a.lanes.1,
+            a.lanes.2,
+            paths,
+            helpers
+        )
+    }
+
+    fn parse(l: &str) -> Option<(Stamp, Asset)> {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() != 14 {
+            return None;
+        }
+        let b: Vec<bool> = f[8].chars().map(|c| c == '1').collect();
+        if b.len() != 8 {
+            return None;
+        }
+        let lanes: Vec<u8> = f[11].split(',').filter_map(|x| x.parse().ok()).collect();
+        let spline_paths = f[12].split(';').filter(|x| !x.is_empty()).map(|x| {
+            let (k, d) = x.split_once(',')?;
+            Some((k.parse().ok()?, d.parse().ok()?))
+        }).collect::<Option<Vec<(i32, i32)>>>()?;
+        let helpers = f[13].split('\u{1}').filter(|x| !x.is_empty()).map(|h| {
+            let v: Vec<&str> = h.split('\u{2}').collect();
+            let n = |i: usize| v.get(i).and_then(|x| x.parse::<f32>().ok());
+            Some(omsi_scenery::sco::SplineHelper { spline: v.first()?.to_string(), x: n(1)?, y: n(2)?, z: n(3)?, heading: n(4)?, length: n(5)?, radius: n(6)? })
+        }).collect::<Option<Vec<_>>>()?;
+        let a = Asset {
+            kind: if f[2] == "o" { Kind::Object } else { Kind::Spline },
+            rel: f[3].to_string(),
+            name: f[4].to_string(),
+            dir: f[5].to_string(),
+            category: cat_of(f[6].parse().ok()?)?,
+            haystack: f[7].to_string(),
+            from_content: b[0],
+            is_bus_stop: b[1],
+            is_entry_point: b[2],
+            is_car_park: b[3],
+            abs_height: b[4],
+            lamp: b[5],
+            light_head: b[6],
+            light_program: b[7],
+            helpers,
+            paths: f[9].parse().ok()?,
+            half_width: f[10].parse().ok()?,
+            lanes: (*lanes.first()?, *lanes.get(1)?, *lanes.get(2)?),
+            spline_paths,
+        };
+        Some(((f[0].parse().ok()?, f[1].parse().ok()?), a))
+    }
+
+    /// (lower-case path, from the content folder) > what it was read as
+    pub fn load(path: &Path) -> HashMap<(String, bool), (Stamp, Asset)> {
+        let Ok(text) = std::fs::read_to_string(path) else { return HashMap::new() };
+        let mut lines = text.lines();
+        if lines.next() != Some(HEAD) {
+            return HashMap::new();
+        }
+        lines.filter_map(parse).map(|(st, a)| ((a.rel.to_lowercase(), a.from_content), (st, a))).collect()
+    }
+
+    pub fn save(path: &Path, list: &[(Stamp, Asset)]) {
+        let mut o = String::with_capacity(list.len() * 200);
+        o.push_str(HEAD);
+        o.push('\n');
+        for e in list {
+            o.push_str(&line(e));
+        }
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let tmp = path.with_extension("cache.tmp");
+        if std::fs::write(&tmp, o).is_ok() && std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn round_trip(e: &(Stamp, Asset)) -> Option<(Stamp, Asset)> {
+        parse(line(e).trim_end_matches('\n'))
+    }
 }
 
 /// A folder's child of that name whatever its case.
@@ -394,17 +590,19 @@ fn find_child(dir: &Path, name: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| p.is_dir() && p.file_name().map(|f| f.to_string_lossy().eq_ignore_ascii_case(name)).unwrap_or(false))
 }
 
-fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>, stop: &AtomicBool) {
+fn walk(dir: &Path, ext: &str, out: &mut Vec<(PathBuf, Stamp)>, stop: &AtomicBool) {
     if stop.load(Ordering::Relaxed) {
         return;
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
-        if p.is_dir() {
+        // (the entry's own kind and times: no second look at the disk for each file)
+        let Ok(m) = e.metadata() else { continue };
+        if m.is_dir() || (m.file_type().is_symlink() && p.is_dir()) {
             walk(&p, ext, out, stop);
         } else if p.extension().map(|x| x.to_string_lossy().eq_ignore_ascii_case(ext)).unwrap_or(false) {
-            out.push(p);
+            out.push((p, stamp(&m)));
         }
     }
 }
@@ -587,6 +785,47 @@ mod tests {
             assert!(start.elapsed().as_secs() < 30, "the scan does not end");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    /// What a scan read comes back from the cache as it was, helpers and paths and all.
+    #[test]
+    fn the_cache_gives_back_what_was_read() {
+        let mut a = roads_for_tests(&[("Splines\\K\\road.sli", 4.5)]).assets.remove(0);
+        a.lanes = (2, 2, 0);
+        a.spline_paths = vec![(1, 0), (0, 1), (0, 0), (1, 1)];
+        a.haystack = "road splines\\k 도로".into();
+        let mut b = a.clone();
+        b.kind = Kind::Object;
+        b.category = Category::Junctions;
+        b.paths = 3;
+        b.is_bus_stop = true;
+        b.helpers = vec![omsi_scenery::sco::SplineHelper { spline: "Splines\\a b.sli".into(), x: 1.5, y: -2.25, z: 0.1, heading: 90.0, length: 3.0, radius: -12.5 }];
+        for e in [((123456789, 42), a), ((1, 0), b)] {
+            let back = cache::round_trip(&e).expect("read back");
+            assert_eq!(back.0, e.0);
+            assert_eq!(format!("{:?}", back.1), format!("{:?}", e.1));
+        }
+    }
+
+    /// A second scan takes the files not changed from the cache, a changed one read again.
+    #[test]
+    fn a_second_scan_reads_only_what_changed() {
+        let r = roots("cache");
+        let a = r.omsi.join("Sceneryobjects").join("Old").join("a.sco");
+        sco(&a, "A");
+        sco(&r.omsi.join("Sceneryobjects").join("Old").join("b.sco"), "B");
+        let mut lib = Library::default();
+        lib.start_scan(&r);
+        read(&mut lib);
+        assert!(r.content.join("openMapper").join("catalogue.cache").is_file());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        sco(&a, "A changed");
+        let mut lib = Library::default();
+        lib.start_scan(&r);
+        read(&mut lib);
+        let mut names: Vec<&str> = lib.assets.iter().map(|x| x.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, vec!["A changed", "B"]);
     }
 
     /// A catalogue read again stays whole until the new one is done, and is then the new one:

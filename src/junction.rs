@@ -177,11 +177,14 @@ pub struct Options {
     pub mid_crossing: bool,
     /// The arms with a turning lane before the junction, or a median ending as an island.
     pub turns: Vec<TurnLane>,
+    /// Two arms leaving side by side (a merge, the Korean way): the roadway between them, no
+    /// kerb and footway, painted as a gore of yellow chevrons (see [`gores`]).
+    pub gore: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { lights: false, main_green: 30.0, side_green: 20.0, crossings: Vec::new(), fork: false, signs: Vec::new(), lanes: None, stopping: Vec::new(), plan: None, mid_crossing: false, turns: Vec::new() }
+        Options { lights: false, main_green: 30.0, side_green: 20.0, crossings: Vec::new(), fork: false, signs: Vec::new(), lanes: None, stopping: Vec::new(), plan: None, mid_crossing: false, turns: Vec::new(), gore: false }
     }
 }
 
@@ -199,6 +202,7 @@ impl Options {
         // (and only a junction with a plan, or a crossing piece, says so)
         let plan = self.plan.as_ref().map(|p| p.words()).unwrap_or_default();
         let piece = if self.mid_crossing { " piece=1" } else { "" };
+        let piece = if self.gore { format!("{piece} gore=1") } else { piece.to_string() };
         let turns = if self.turns.is_empty() { String::new() } else { turn_lane::words(&self.turns) };
         format!("{OPTIONS_TAG} lights={} main={:.0} side={:.0} crossings={} helpers=omsi{fork}{signs}{lanes}{plan}{piece}{turns}", self.lights as i32, self.main_green, self.side_green, c.join(","))
     }
@@ -220,6 +224,7 @@ impl Options {
                 "stopping" => o.stopping = lanes_conn::read_lanes(v),
                 "plan" => o.plan = crate::signal_plan::Choice::read(v),
                 "piece" => o.mid_crossing = v == "1",
+                "gore" => o.gore = v == "1",
                 "turns" => o.turns = turn_lane::read(v),
                 _ => {}
             }
@@ -801,17 +806,109 @@ impl Mesh {
 /// of the roads, swept along a smooth curve from one arm's kerb line to the next's.
 /// `along`: the heading the roadway's texture runs (the widest road's), so its slabs and
 /// patches lie as the road's do, not slanted across it.
+#[cfg_attr(not(test), allow(dead_code))]
 fn junction_mesh(arms: &[ArmGeo], centre: DVec3, core_tex: Option<PathBuf>, period: f64, along: f64) -> Mesh {
-    let mut mesh = Mesh::default();
-    let core = mesh.material(core_tex);
-    let rel = |p: DVec3| p - centre;
-    // the arms round the junction, counter-clockwise
+    junction_mesh_with(arms, centre, core_tex, period, along, false)
+}
+
+/// Arms leaving side by side closer than this (degrees) part at a gore, where asked.
+const GORE_DEG: f64 = 60.0;
+
+/// The arms round a junction, counter-clockwise (as [`junction_mesh`] goes round them).
+fn round_order(arms: &[ArmGeo], centre: DVec3) -> Vec<usize> {
     let mut order: Vec<usize> = (0..arms.len()).collect();
     // (by the way each runs out, and then by where it ends: two arms running out side by side,
     // a merge's main road and slip road, come round in the order they lie)
     let far = arms.iter().map(|a| (a.end - centre).truncate().length()).fold(0.0, f64::max) * 2.0 + 1.0;
     let ang = |i: usize| { let d = roads::dir(arms[i].out) * far + (arms[i].end - centre).truncate(); d.y.atan2(d.x) };
     order.sort_by(|a, b| ang(*a).total_cmp(&ang(*b)));
+    order
+}
+
+/// The gores of a junction whose arms leave side by side (a merge): for each two arms next
+/// round it less than [`GORE_DEG`] apart, the gore's corners (the plan, the arms' frame): the
+/// one's inner kerb line at its end, the other's, and the nose where those lines meet inside.
+fn gores(arms: &[ArmGeo], centre: DVec3) -> Vec<(usize, usize, [DVec2; 3])> {
+    let order = round_order(arms, centre);
+    let mut out = Vec::new();
+    if order.len() < 3 {
+        return out;
+    }
+    for k in 0..order.len() {
+        let (i, j) = (order[k], order[(k + 1) % order.len()]);
+        let (a, b) = (&arms[i], &arms[j]);
+        if roads::dir(a.out).angle_to(roads::dir(b.out)).to_degrees().abs() >= GORE_DEG {
+            continue;
+        }
+        let p = a.end.truncate() + roads::right(a.out) * -a.left_w;
+        let q = b.end.truncate() + roads::right(b.out) * b.right_w;
+        // (the nose: where the two kerb lines run in to, back from the arms' ends)
+        let (da, db) = (-roads::dir(a.out), -roads::dir(b.out));
+        let den = da.perp_dot(db);
+        if den.abs() < 1e-6 {
+            continue;
+        }
+        let t = (q - p).perp_dot(db) / den;
+        let nose = p + da * t;
+        if t <= 0.5 || (nose - q).length() > 60.0 || (nose - p).length() > 60.0 {
+            continue;
+        }
+        out.push((i, j, [p, q, nose]));
+    }
+    out
+}
+
+/// Paint a gore (see [`gores`]): yellow lines along its two sides to the nose, and chevrons
+/// pointing at the nose between them.
+fn paint_gore(mesh: &mut Mesh, g: [DVec2; 3], tex_dir: &Path, centre: DVec3) {
+    let Some(tex) = marking_texture(tex_dir, [235, 175, 20]) else { return };
+    let mat = mesh.material(Some(tex));
+    let c2 = centre.truncate();
+    let [p, q, nose] = g;
+    mesh.paint_strip(p - c2, nose - c2, 0.15, mat);
+    mesh.paint_strip(q - c2, nose - c2, 0.15, mat);
+    // (each chevron from a point on the middle line back to both sides at 45 degrees)
+    let base = (p + q) * 0.5;
+    let len = (nose - base).length();
+    if len < 1.0 {
+        return;
+    }
+    let fwd = (nose - base) / len;
+    let side_hit = |from: DVec2, dir: DVec2, a: DVec2, b: DVec2| -> Option<DVec2> {
+        let e = b - a;
+        let den = dir.perp_dot(e);
+        if den.abs() < 1e-9 {
+            return None;
+        }
+        let t = (a - from).perp_dot(e) / den;
+        let u = (a - from).perp_dot(dir) / den;
+        (t > 0.0 && (0.0..=1.0).contains(&u)).then(|| from + dir * t)
+    };
+    let left = DVec2::new(-fwd.y, fwd.x);
+    // (the side to each hand of the middle line)
+    let (lp, rp) = if (p - base).dot(left) > 0.0 { (p, q) } else { (q, p) };
+    let mut d = 1.5;
+    while d < len - 0.5 {
+        let c = base + fwd * d;
+        for (s, a) in [(1.0, lp), (-1.0, rp)] {
+            let dir = (-fwd + left * s).normalize();
+            if let Some(h) = side_hit(c, dir, a, nose) {
+                mesh.paint_strip(c - c2, h - c2, 0.45, mat);
+            }
+        }
+        d += 2.5;
+    }
+}
+
+/// [`junction_mesh`], with `gore`: two arms leaving side by side meet with roadway between
+/// them (the gore, painted on later), no kerb or footway round that corner.
+fn junction_mesh_with(arms: &[ArmGeo], centre: DVec3, core_tex: Option<PathBuf>, period: f64, along: f64, gore: bool) -> Mesh {
+    let gore_pairs: Vec<(usize, usize)> = if gore { gores(arms, centre).into_iter().map(|g| (g.0, g.1)).collect() } else { Vec::new() };
+    let mut mesh = Mesh::default();
+    let core = mesh.material(core_tex);
+    let rel = |p: DVec3| p - centre;
+    // the arms round the junction, counter-clockwise
+    let order = round_order(arms, centre);
     let mut outline: Vec<DVec3> = Vec::new();
     for k in 0..order.len() {
         let (i, j) = (order[k], order[(k + 1) % order.len()]);
@@ -820,6 +917,10 @@ fn junction_mesh(arms: &[ArmGeo], centre: DVec3, core_tex: Option<PathBuf>, peri
         let l_pt = a.end.truncate() + roads::right(a.out) * -a.left_w;
         outline.push(DVec3::new(r_pt.x, r_pt.y, a.end.z));
         outline.push(DVec3::new(l_pt.x, l_pt.y, a.end.z));
+        // (a gore: the roadway straight on to the next arm, no kerb round)
+        if gore_pairs.contains(&(order[k], order[(k + 1) % order.len()])) {
+            continue;
+        }
         // the kerb from this arm's left kerb line round to the next arm's right one
         let from = l_pt;
         let to = b.end.truncate() + roads::right(b.out) * b.right_w;
@@ -2145,7 +2246,7 @@ pub(crate) fn make_with_surface(doc: &mut Document, assets: &mut Assets, content
     // roads, cut so that no patch comes along in rows), else the installation's own junction
     // asphalt, laid along the main road through it
     let (core_tex, period, along) = roadway_texture(&plate.arms, Some(&tex_dir), asphalt);
-    let mut mesh = junction_mesh(&plate.arms, DVec3::ZERO, core_tex, period, along);
+    let mut mesh = junction_mesh_with(&plate.arms, DVec3::ZERO, core_tex, period, along, opts.gore);
     let mut recs = match &plan {
         Some(p) => signals::paths(p, ways),
         None => paths_of(DVec3::ZERO, &plate_lights, ways),
@@ -2214,6 +2315,11 @@ pub(crate) fn make_with_surface(doc: &mut Document, assets: &mut Assets, content
     // (a plate of two roads, a joint, has nobody to stop for)
     let marks = plate_marks_for(&mesh, &plate.arms, &plate.lanes, &paint, &zebra_arm, plate.arms.len() >= 3, DVec3::ZERO, &through);
     add_marks(&mut mesh, &marks, &tex_dir, DVec3::ZERO);
+    if opts.gore {
+        for (_, _, g) in gores(&plate.arms, DVec3::ZERO) {
+            paint_gore(&mut mesh, g, &tex_dir, DVec3::ZERO);
+        }
+    }
     // (and, where the ways are chosen, arrows on the lanes coming in that show them)
     if let Some(c) = &chosen {
         lanes_conn::add_arrows(&mut mesh, &plate, &paint, &zebra_arm, c, &tex_dir);
