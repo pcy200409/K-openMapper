@@ -59,6 +59,17 @@ impl Editor {
         }
         // (Shift held: put it down freely)
         let model = assets.object(&rel);
+        // an object with lanes of its own (a signal cube) is set into the lanes: a path end of
+        // it on a lane end, as OMSI 2's editor does with Ctrl (Ctrl also does it with lining
+        // up switched off)
+        if let (true, Some(m), Some(doc)) = ((self.align_to_road || self.ctrl_held) && !self.shift_held, model.as_ref().filter(|m| path_snap::takes_lanes(m)), self.doc.as_ref()) {
+            let reach = (self.align_reach * 0.48).max(3.0);
+            if let Some(s) = path_snap::lane_snap(doc, assets, m, c.truncate(), reach, None) {
+                self.align_guide = Some((s.on, s.pos));
+                self.ghost_pos = Some((s.pos, s.heading));
+                return;
+            }
+        }
         // (a model brought in from a file stands where it is put: it was not made for a road)
         let imported = rel.to_lowercase().contains("\\imported\\");
         let free = self.shift_held || imported || model.as_ref().map(|m| m.tree.is_some() || m.technical).unwrap_or(false);

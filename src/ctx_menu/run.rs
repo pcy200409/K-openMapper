@@ -106,6 +106,14 @@ pub fn run(d: &Do, t: Target, at: Option<DVec3>, r: &mut Run) {
                 ed.toast(tr("No road within 60 m", "В пределах 60 м нет дороги"));
             }
         }
+        Do::ToLanes => {
+            let n = r.assets.as_deref_mut().map(|a| ed.snap_selected_to_lanes(a)).unwrap_or(0);
+            if n == 0 {
+                ed.toast(tr("No lane end or lane near an object with lanes of its own", "Рядом с объектом со своими полосами нет конца полосы или полосы"));
+            } else {
+                toast_n(ed, tr("Set into the lanes:", "Вставлено в полосы:"), n);
+            }
+        }
         Do::ResetRotation => {
             ed.reset_rotation();
         }
