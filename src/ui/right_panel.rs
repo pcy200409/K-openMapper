@@ -679,6 +679,7 @@ pub(super) fn properties(ui: &mut egui::Ui, st: &mut UiState, ed: &mut Editor, l
     };
     let obj_info = st.obj_info.clone();
     let parent_lights = st.parent_lights.clone();
+    let hang_parent = st.hang_parent.clone();
     if alike {
         let n = ed.select_alike(sel);
         ed.toast(format!("{} {n}", tr("Selected:", "Выбрано:")));
@@ -697,6 +698,7 @@ pub(super) fn properties(ui: &mut egui::Ui, st: &mut UiState, ed: &mut Editor, l
 
             crate::ui_edit::array_section(ui, ed, lib);
             crate::ui_edit::link_section(ui, ed, lib, k, id, obj_info.as_ref(), parent_lights.as_ref());
+            crate::ui_edit::hang_section(ui, ed, lib, hang_parent.as_ref(), actions);
             if has_paths {
                 crate::ui_edit::rules_section(ui, ed, sel);
             }

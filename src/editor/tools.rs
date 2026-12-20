@@ -404,11 +404,11 @@ impl Editor {
         // other end is: a signal head on a pole placed along a road took its light from the
         // pole, and no line was drawn because the pole is a `[splineAttachement]`.
         if let (Some(sel), 1) = (self.selected, sels.len())
-            && let Some(me) = record_point(doc, sel)
+            && let Some(me) = record_point(doc, sel).or_else(|| hung_point(doc, assets, sel))
         {
             let others = record_links(doc, sel);
             for (other, up) in others {
-                let Some(there) = record_point(doc, other) else { continue };
+                let Some(there) = record_point(doc, other).or_else(|| hung_point(doc, assets, other)) else { continue };
                 let r = record_radius(doc, assets, other).clamp(0.15, 1.5) as f32;
                 let (dash, gap) = ((w as f64 * 1.2).max(0.25), (w as f64 * 0.8).max(0.18));
                 // (thin, but a share of the view's own scale: a fixed few centimetres was under a

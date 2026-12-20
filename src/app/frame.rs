@@ -306,6 +306,20 @@ impl App {
                 .and_then(|f| a.object(&f).map(|m| (f, m.light_names()))),
             _ => None,
         };
+        // (what the one selected object hangs on, and how many points that has)
+        self.ui.hang_parent = match (&self.ed.doc, self.assets.as_mut(), self.ed.selected) {
+            (Some(doc), Some(a), Some(Sel::Object(k, id))) => doc
+                .tiles
+                .get(&k)
+                .and_then(|t| t.tile.attach_objects.iter().find(|o| o.id == id))
+                .and_then(|o| o.parent_id)
+                .and_then(|p| crate::selection::file_by_id(doc, p).map(|f| (p, f)))
+                .map(|(p, f)| {
+                    let n = a.object(&f).map(|m| m.attachments.len()).unwrap_or(0);
+                    (p, f, n)
+                }),
+            _ => None,
+        };
         // (the overview map stays out of the map's picture)
         let minimap_open = self.ui.minimap.open;
         if self.snapshot || self.ui.groups.wants_view() {

@@ -152,6 +152,17 @@ impl Editor {
             }
             return;
         }
+        // (the object to hang the waiting ones on)
+        if let (Some(many), Tool::Select) = (self.hang_pick.take(), self.tool) {
+            match self.hover {
+                Some(Sel::Object(pk, p) | Sel::Attached(pk, p)) => match self.hang_on(assets, &many, pk, p) {
+                    Ok(n) => self.toast(format!("{} {n}", tr("Hung on it:", "Повешено:"))),
+                    Err(e) => self.toast(e),
+                },
+                _ => self.toast(tr("No object clicked: nothing hung", "Объект не выбран: ничего не повешено")),
+            }
+            return;
+        }
         if self.pick_mode && self.tool == Tool::Select {
             self.picked = Some((self.hover, self.cursor));
             return;
