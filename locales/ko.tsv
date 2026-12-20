@@ -6093,3 +6093,19 @@ No lane end or lane near an object with lanes of its own	경로가 있는 오브
 Set into the lanes:	차선에 맞춤:
 Set into the lanes	차선에 맞추기
 An object with lanes of its own (a signal cube) is set into the lanes: an end of its path on the nearest lane end, as OMSI 2's editor does with Ctrl. Ctrl does it with this switched off too	자기 경로가 있는 오브젝트(신호 큐브)는 경로 끝이 가장 가까운 차선 끝에 맞물리게 놓입니다(OMSI 2 에디터의 Ctrl처럼). 이 칸을 꺼도 Ctrl을 누르면 맞춥니다
+Lanes out of the junction	나가는 차선 잇기
+From the selected signal cubes, invisible streets through the junction as they are laid by hand: straight on to the lane across, the turn-across cube (_Left) to the inner lane of the road on that side, the kerb lane also into the near side road. Ways already laid are left	선택한 신호 큐브에서 교차로를 지나는 투명 차선을 손으로 깔듯이 놓습니다: 직진은 맞은편 차로로, 좌회전 큐브(_Left)는 그쪽 도로의 안쪽 차로로, 바깥 차로는 가까운 옆 도로로 우회전도 합니다. 이미 깔린 길은 그대로 둡니다
+Lanes out of the junction laid:	나가는 차선을 이었습니다:
+The lanes out of the junction are laid already	나가는 차선이 이미 깔려 있습니다
+No signal cube selected, or no lane leaving the junction ahead of it	선택한 신호 큐브가 없거나, 그 앞에 교차로에서 나가는 차로가 없습니다
+The AI path type is not read yet: try again	AI 경로 종류를 아직 읽는 중입니다: 다시 해 보세요
+Hung and linked to	매달고 연결함:
+Hung on the pole	기둥에 매달았습니다
+Signal cubes: major road (Main)	신호 큐브: 주도로(Main)
+Signal cubes: minor road (Side)	신호 큐브: 부도로(Side)
+Signal cubes	신호 큐브
+A signal cube on each lane at the end of the road, as junctions are signalled in OMSI 2's editor	도로 끝 차로마다 신호 큐브를 놓습니다(OMSI 2 에디터에서 교차로 신호를 만드는 방식)
+At the end of the road nearer the click (stopped at the stop line), a signal cube on each lane leaving it, set on the lane's end: the turn-across cube (_Left) on the lane nearest the middle, the others plain. From the set of the cube chosen last in the catalogue, else KOR_CrossSet_Custom 6Lane 4way (2). Lanes with a cube already are left	클릭한 쪽 도로 끝(정지선에서 끝난 도로)의 나가는 차로마다 신호 큐브를 차로 끝에 맞춰 놓습니다. 가운데 쪽 차로에는 좌회전 큐브(_Left), 나머지에는 일반 큐브. 카탈로그에서 마지막에 고른 큐브의 세트를 쓰고, 없으면 KOR_CrossSet_Custom 6Lane 4way (2). 큐브가 이미 있는 차로는 건너뜁니다
+Signal cubes put:	신호 큐브를 놓았습니다:
+Every lane there has its cube already	그 차로들에는 이미 큐브가 있습니다
+No lane leaves the road at that end, or the cube set is not found	그 끝에서 나가는 차로가 없거나 큐브 세트를 찾지 못했습니다

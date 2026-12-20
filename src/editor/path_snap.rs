@@ -134,6 +134,16 @@ pub(crate) fn lane_snap(doc: &Document, assets: &mut Assets, model: &crate::asse
     Some(LaneSnap { pos: q - turned(mid, heading), heading, on: q })
 }
 
+/// Where an object with lanes of its own stands (position, heading) so traffic leaving a lane
+/// at `at` goes on into it: the end of its car path that traffic comes into put on `at`, the
+/// path going on the way `into` points (out of the lane, on ahead).
+pub(super) fn set_after(model: &crate::assets::ObjectModel, at: DVec3, ahead: DVec2) -> Option<(DVec3, f64)> {
+    let e = own_ends(model).into_iter().find(|e| e.kind == 0 && e.enters && e.out.length() > 1e-9)?;
+    // (that end's outside points back into the lane)
+    let heading = heading_turning(e.out, -ahead);
+    Some((at - turned(e.pos, heading), heading))
+}
+
 impl Editor {
     /// The selected free objects with lanes of their own set into the lanes about them (see
     /// `lane_snap`), one undo step. How many were set.
@@ -273,6 +283,24 @@ mod tests {
         assert!(meets(&own, &roads, DVec2::new(101.75, 150.0)), "on the approach lane's end: {own:?}");
         assert!(meets(&own, &roads, DVec2::new(101.75, 151.0)), "on the junction lane's start: {own:?}");
         assert!(own.iter().all(|p| p.z.abs() < 0.01), "at the lanes' height (the lanes lie at 0): {own:?}");
+    }
+
+    /// "Signal cubes" on the road's end at the stop line: a cube on the one lane leaving it,
+    /// the turn-across one of the set of the cube chosen last, in the gap as Ctrl sets it; a
+    /// second time none.
+    #[test]
+    fn a_row_of_cubes_goes_on_the_lanes_leaving_the_road_end() {
+        let mut j = junction("row");
+        std::fs::copy(j.dir.join("Sceneryobjects").join("Cube").join("Main.sco"), j.dir.join("Sceneryobjects").join("Cube").join("Main_Left.sco")).unwrap();
+        let (n, there) = j.ed.cubes_at_road_end(&mut j.assets, (0, 0), 1, DVec2::new(100.0, 148.0), true);
+        assert_eq!((n, there), (1, 0));
+        let o = j.ed.doc.as_ref().unwrap().tiles[&(0, 0)].tile.objects.last().unwrap().clone();
+        assert_eq!(o.file, "Sceneryobjects\\Cube\\Main_Left.sco");
+        assert!((o.pos[0] - 101.75).abs() < 0.01 && (o.pos[1] - 150.5).abs() < 0.01, "in the gap: {:?}", o.pos);
+        assert!(o.rot[0].abs() < 0.01 || (o.rot[0] - 360.0).abs() < 0.01, "facing north: {:?}", o.rot);
+        assert_eq!(j.ed.cubes_at_road_end(&mut j.assets, (0, 0), 1, DVec2::new(100.0, 148.0), true), (0, 1));
+        j.ed.undo();
+        assert!(j.ed.doc.as_ref().unwrap().tiles[&(0, 0)].tile.objects.is_empty());
     }
 
     /// The lane going the other way takes a cube turned round, its traffic going on through it.

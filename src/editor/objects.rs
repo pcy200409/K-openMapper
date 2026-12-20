@@ -7,6 +7,7 @@ impl Editor {
 
     pub(super) fn plan_object(&mut self, assets: &mut Assets, lib: &Library) {
         self.ghost_pos = None;
+        self.ghost_pole = None;
         self.stop_twin = None;
         self.align_guide = None;
         if self.tool == Tool::Objects && self.plant_brush {
@@ -128,6 +129,14 @@ impl Editor {
             pos.z = c.z;
         }
         self.ghost_pos = Some((pos, self.snap_heading(heading)));
+        // a signal head over a pole's or a frame's free point hangs on it (Shift: put down
+        // where it is)
+        if lib.find(&rel).map(|a| a.light_head).unwrap_or(false) && !self.shift_held {
+            if let Some((k, id, at, p)) = self.free_point_near(assets, c.truncate(), 1.5) {
+                self.ghost_pole = Some((k, id, at));
+                self.ghost_pos = Some((p, self.snap_heading(heading)));
+            }
+        }
     }
 
     /// When `p` lies on a road's surface: the way the road runs there and its height.
@@ -327,6 +336,12 @@ impl Editor {
             return None;
         };
         let asset = lib.find(&rel).cloned();
+        // (a signal head: the crossing it takes its light from)
+        // (Shift puts it down unlinked)
+        let holder = if asset.as_ref().map(|a| a.light_head).unwrap_or(false) && !self.shift_held { self.light_holder(lib, pos.truncate(), &rel) } else { None };
+        if let (Some((pk, parent, at)), true) = (self.ghost_pole, asset.as_ref().map(|a| a.light_head).unwrap_or(false)) {
+            return self.hang_head(pk, parent, at, &rel, holder);
+        }
         let Some(doc) = self.doc.as_mut() else { return None };
         let k = tile_of(pos.truncate());
         if !doc.tiles.contains_key(&k) {
@@ -365,13 +380,16 @@ impl Editor {
             o.flag = 7;
         }
         let is_entry = asset.as_ref().map(|a| a.is_entry_point).unwrap_or(false);
-        // a signal head takes its light from the nearest crossing with a light program
+        // a signal head takes its light from the crossing it is for: the signal cube whose
+        // lanes come at it, else the nearest crossing with a light program
         let mut linked_to: Option<String> = None;
         if asset.as_ref().map(|a| a.light_head).unwrap_or(false) {
-            let here = pos.truncate();
-            let near = doc.tiles.iter().flat_map(|(tk, t)| t.tile.objects.iter().map(move |x| (tile_origin(*tk) + DVec2::new(x.pos[0], x.pos[1]), x))).filter_map(|(p, x)| lib.find(&x.file).filter(|a| a.light_program).map(|a| ((p - here).length(), x.id, a.name.clone()))).filter(|c| c.0 < 40.0).min_by(|a, b| a.0.total_cmp(&b.0));
-            if let Some((_, pid, name)) = near {
+            if let Some((pid, name, cube)) = holder {
                 o.var_parent = Some(pid);
+                // (facing the lanes it is for, as on Korean maps: the cube's way less 90°)
+                if let Some(h) = cube {
+                    o.rot[0] = roads::norm_deg(h - 90.0 + self.place_heading);
+                }
                 if o.extra.is_empty() {
                     o.extra = vec!["0".into()];
                     o.flag = 1;

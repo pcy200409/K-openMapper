@@ -818,6 +818,8 @@ pub struct Editor {
     view_distance: std::cell::Cell<f64>,
     plant_rng: crate::plants::Rng,
     ghost_pos: Option<(DVec3, f64)>,
+    /// The free point of a pole or frame a signal head about to be put down hangs on.
+    ghost_pole: Option<(TileKey, i64, usize)>,
     /// A bus stop placed with "both sides": the one across the road (where, heading).
     stop_twin: Option<(DVec3, f64)>,
     /// A bus stop goes on both sides of the road at once.
@@ -1073,6 +1075,7 @@ impl Default for Editor {
             view_distance: std::cell::Cell::new(100.0),
             plant_rng: crate::plants::Rng::new(0x5eed),
             ghost_pos: None,
+            ghost_pole: None,
             stop_twin: None,
             stop_both_sides: true,
             stop_kind: Default::default(),
@@ -2004,6 +2007,7 @@ mod lane_links;
 mod road_type_junctions;
 mod objects;
 mod path_snap;
+mod cube_links;
 mod picking;
 pub mod preset_tool;
 pub mod multi_tool;
