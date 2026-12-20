@@ -254,6 +254,21 @@ impl Editor {
         let g = self.grab.as_ref()?;
         let held = g.from.iter().find(|o| matches!(o.sel, Sel::Object(..) | Sel::Spline(..)))?;
         let z0 = g.z.iter().find(|(s, _)| *s == held.sel).map(|(_, z)| *z).unwrap_or(0.0);
+        // (an object with lanes of its own, a signal cube: set into the lanes however it was
+        // turned, its traffic going on the lanes' way, as it is when put down - the test of
+        // the heading below took a cube put down facing north on an east-west road for none)
+        if let Sel::Object(k, id) = held.sel {
+            let model = doc.object(k, id).and_then(|o| assets.object(&o.file)).filter(|m| super::path_snap::takes_lanes(m));
+            if let Some(m) = model {
+                let s = super::path_snap::lane_snap(doc, assets, &m, held.pos + d.truncate(), 5.0, Some((k, id)))?;
+                let mut deg = (s.heading - held.heading).rem_euclid(360.0);
+                if deg > 180.0 {
+                    deg -= 360.0;
+                }
+                let z = if m.abs_height { s.pos.z } else { s.pos.z - doc.ground(s.pos.truncate()) };
+                return Some((held.pos, deg, s.pos.truncate() - held.pos, z - z0));
+            }
+        }
         let proposed = path_ends_at(doc, assets, held, held.pos + d.truncate(), held.heading, z0)?;
         if proposed.is_empty() {
             return None;

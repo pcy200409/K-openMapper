@@ -398,7 +398,7 @@ pub(super) fn catalogue_of(ui: &mut egui::Ui, st: &mut UiState, ed: &mut Editor,
         });
         crate::ui_roads::panel_card(ui, &mut st.road_look, ed.road_type.as_deref(), actions);
     } else {
-        check(ui, &mut ed.align_to_road, tr("Line up with the nearest road (Shift: put it freely)", "Выравнивать по ближайшей дороге (Shift: ставить свободно)"));
+        check(ui, &mut ed.align_to_road, tr("Line up with the nearest road (Shift: put it freely)", "Выравнивать по ближайшей дороге (Shift: ставить свободно)")).on_hover_text(tr("An object with lanes of its own (a signal cube) is set into the lanes: an end of its path on the nearest lane end, as OMSI 2's editor does with Ctrl. Ctrl does it with this switched off too", "Объект со своими полосами (куб светофора) вставляется в полосы: конец его пути на ближайший конец полосы, как в редакторе OMSI 2 с Ctrl. Ctrl делает это и при выключенном переключателе"));
         if ed.align_to_road {
             ui.horizontal(|ui| {
                 ui.add_space(18.0);

@@ -6087,3 +6087,9 @@ Road ends out of plates	판 밖으로 도로 끝 빼기
 Loose road ends joined	남은 도로 끝 잇기
 Places left empty	비워 둘 자리
 a place asked to be left empty	비워 두라고 한 자리
+Into the lane ends	차선 끝에 맞추기
+An object with lanes of its own (a signal cube) moved and turned so an end of its path meets the nearest lane end, as OMSI 2's editor sets it with Ctrl; with no lane end near, it stands along the nearest lane	자기 경로가 있는 오브젝트(신호 큐브)를 옮기고 돌려서 경로 끝이 가장 가까운 차선 끝에 맞물리게 합니다(OMSI 2 에디터의 Ctrl처럼). 근처에 차선 끝이 없으면 가장 가까운 차선을 따라 놓습니다
+No lane end or lane near an object with lanes of its own	경로가 있는 오브젝트 근처에 차선 끝이나 차선이 없습니다
+Set into the lanes:	차선에 맞춤:
+Set into the lanes	차선에 맞추기
+An object with lanes of its own (a signal cube) is set into the lanes: an end of its path on the nearest lane end, as OMSI 2's editor does with Ctrl. Ctrl does it with this switched off too	자기 경로가 있는 오브젝트(신호 큐브)는 경로 끝이 가장 가까운 차선 끝에 맞물리게 놓입니다(OMSI 2 에디터의 Ctrl처럼). 이 칸을 꺼도 Ctrl을 누르면 맞춥니다

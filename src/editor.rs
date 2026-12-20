@@ -2003,6 +2003,7 @@ mod junctions;
 mod lane_links;
 mod road_type_junctions;
 mod objects;
+mod path_snap;
 mod picking;
 pub mod preset_tool;
 pub mod multi_tool;
