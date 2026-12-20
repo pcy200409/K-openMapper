@@ -208,6 +208,121 @@ impl Editor {
     }
 }
 
+/// A crossing a signal head could take its light from ([`Editor::light_holder`]): where it
+/// stands and, for a signal cube, where its lane leaves it, the way its traffic goes and
+/// whether its light is for the turn across.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Holder {
+    pub pos: DVec2,
+    pub way: Option<(DVec2, f64, bool)>,
+}
+
+/// Which crossing a signal head at `head` takes its light from. A head stands across the
+/// junction from the lane it is for, over it or beside it: the cube whose traffic comes at
+/// the head, of the head's kind (a turn-across arrow head for the turn-across cube), the
+/// nearest such; with no cube facing it, the nearest crossing within 40 m as before (a
+/// junction plate's program).
+pub(crate) fn holder_for(head: DVec2, across: bool, holders: &[Holder]) -> Option<usize> {
+    let facing: Vec<(usize, f64, bool)> = holders
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| {
+            let (p, way, turn) = h.way?;
+            let d = head - p;
+            let (ahead, lat) = (d.dot(roads::dir(way)), d.dot(roads::right(way)));
+            (ahead > 3.0 && ahead < 50.0 && lat.abs() < 12.0).then_some((i, lat.abs() + ahead * 0.05, turn))
+        })
+        .collect();
+    let best = |v: &mut dyn Iterator<Item = &(usize, f64, bool)>| v.min_by(|a, b| a.1.total_cmp(&b.1)).map(|f| f.0);
+    best(&mut facing.iter().filter(|f| f.2 == across))
+        .or_else(|| best(&mut facing.iter()))
+        .or_else(|| holders.iter().enumerate().map(|(i, h)| (i, (h.pos - head).length())).filter(|c| c.1 < 40.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|c| c.0))
+}
+
+impl Editor {
+    /// The crossing a signal head of `file` put at `head` takes its light from (see
+    /// [`holder_for`]): its IDCode and name. A cube's traffic goes the way it faces (its
+    /// path runs along its +y, as KOR_CrossSet_Custom's do, and as "Into the lane ends" sets
+    /// it; a cube has a path or two, a junction plate many); only free objects hold lights.
+    pub(crate) fn light_holder(&self, lib: &crate::library::Library, head: DVec2, file: &str) -> Option<(i64, String, Option<f64>)> {
+        let doc = self.doc.as_ref()?;
+        let left_hand = doc.global.left_hand_traffic;
+        let mut found: Vec<(i64, String, Holder)> = Vec::new();
+        for (k, t) in &doc.tiles {
+            let org = tile_origin(*k);
+            for o in &t.tile.objects {
+                let p = org + DVec2::new(o.pos[0], o.pos[1]);
+                if (p - head).length() > 70.0 {
+                    continue;
+                }
+                let Some(a) = lib.find(&o.file).filter(|a| a.light_program) else { continue };
+                let way = (a.paths > 0 && a.paths <= 2).then(|| (p, roads::norm_deg(o.rot[0]), turns_across(&o.file, left_hand)));
+                found.push((o.id, a.name.clone(), Holder { pos: p, way }));
+            }
+        }
+        let holders: Vec<Holder> = found.iter().map(|f| f.2).collect();
+        let i = holder_for(head, turns_across(file, left_hand), &holders)?;
+        Some((found[i].0, found[i].1.clone(), found[i].2.way.map(|w| w.1)))
+    }
+
+    /// The nearest point within `reach` of `at` (across the ground) of a free object that
+    /// things hang on (a signal pole, a frame), with nothing hanging on it yet: the object,
+    /// the point and where it is.
+    pub(crate) fn free_point_near(&self, assets: &mut Assets, at: DVec2, reach: f64) -> Option<(TileKey, i64, usize, DVec3)> {
+        let doc = self.doc.as_ref()?;
+        let mut best: Option<(f64, TileKey, i64, usize, DVec3)> = None;
+        for (k, t) in &doc.tiles {
+            let org = tile_origin(*k);
+            for o in &t.tile.objects {
+                if (org + DVec2::new(o.pos[0], o.pos[1]) - at).length() > 40.0 {
+                    continue;
+                }
+                let Some(m) = assets.object(&o.file) else { continue };
+                if m.attachments.is_empty() {
+                    continue;
+                }
+                let pose = crate::place::Pose::of_object(doc.object_world(*k, o, m.abs_height), o.rot);
+                for (i, a) in m.attachments.iter().enumerate() {
+                    if t.tile.attach_objects.iter().any(|h| h.parent_id == Some(o.id) && h.attach_index == i) {
+                        continue;
+                    }
+                    let p = pose.attached(a, [0.0; 3]).pos;
+                    let d = (p.truncate() - at).length();
+                    if d < reach && best.map(|b| d < b.0).unwrap_or(true) {
+                        best = Some((d, *k, o.id, i, p));
+                    }
+                }
+            }
+        }
+        best.map(|b| (b.1, b.2, b.3, b.4))
+    }
+
+    /// A signal head `file` hung on point `at` of `parent` and linked to the crossing
+    /// `holder`, as one undo step; it is selected.
+    pub(super) fn hang_head(&mut self, k: TileKey, parent: i64, at: usize, file: &str, holder: Option<(i64, String, Option<f64>)>) -> Option<Sel> {
+        let doc = self.doc.as_mut()?;
+        self.history.begin(tr("Hang an object", "Подвесить объект"));
+        self.history.touch_tile(doc, k);
+        self.history.touch_global(doc);
+        let id = doc.new_id();
+        let mut o = MapObject { file: file.to_string(), id, parent_id: Some(parent), attach_index: at, ..Default::default() };
+        if let Some((pid, _, _)) = &holder {
+            o.var_parent = Some(*pid);
+            o.extra = vec!["0".into()];
+            o.flag = 1;
+        }
+        let t = doc.tiles.get_mut(&k)?;
+        t.tile.attach_objects.push(o);
+        t.touch_content();
+        self.history.commit();
+        match holder {
+            Some((_, n, _)) => self.toast(format!("{} «{n}»: {}", tr("Hung and linked to", "Подвешен и связан с"), tr("choose its light in its properties", "сигнал выберите в его свойствах"))),
+            None => self.toast(tr("Hung on the pole", "Подвешен на мачту")),
+        }
+        Some(Sel::Object(k, id))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +392,23 @@ mod tests {
         let ways = plan(&plain, &[0], &exits, false);
         assert_eq!(ways.len(), 1);
         assert!((exits[ways[0].1].pos.truncate() - DVec2::new(-1.975, -16.0)).length() < 1e-6);
+    }
+
+    /// Heads over the lanes across the junction: each takes the light of the approach coming
+    /// at it, the arrow head the turn-across cube's - not the cubes it stands nearest to.
+    #[test]
+    fn a_head_across_the_junction_takes_the_light_of_the_lanes_coming_at_it() {
+        let (cubes, _) = junction();
+        let holders: Vec<Holder> = cubes.iter().map(|c| Holder { pos: c.pos.truncate(), way: Some((c.pos.truncate(), c.heading, c.across)) }).collect();
+        // over the lanes going south, on the south side (6 m beyond the south stop line)
+        assert_eq!(holder_for(DVec2::new(-4.0, -22.0), false, &holders), Some(1));
+        assert_eq!(holder_for(DVec2::new(-2.0, -22.0), true, &holders), Some(0));
+        // the west approach's (going east), over its lanes on the east side
+        assert_eq!(holder_for(DVec2::new(22.0, -4.0), false, &holders), Some(7));
+        // nothing facing it: the nearest within 40 m, as for a junction plate
+        let plate = [Holder { pos: DVec2::new(100.0, 0.0), way: None }];
+        assert_eq!(holder_for(DVec2::new(110.0, 5.0), false, &plate), Some(0));
+        assert_eq!(holder_for(DVec2::new(160.0, 5.0), false, &plate), None);
     }
 
     #[test]

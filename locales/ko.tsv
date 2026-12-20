@@ -6055,3 +6055,5 @@ Lanes out of the junction laid:	나가는 차선을 이었습니다:
 The lanes out of the junction are laid already	나가는 차선이 이미 깔려 있습니다
 No signal cube selected, or no lane leaving the junction ahead of it	선택한 신호 큐브가 없거나, 그 앞에 교차로에서 나가는 차로가 없습니다
 The AI path type is not read yet: try again	AI 경로 종류를 아직 읽는 중입니다: 다시 해 보세요
+Hung and linked to	매달고 연결함:
+Hung on the pole	기둥에 매달았습니다
