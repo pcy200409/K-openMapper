@@ -2,5 +2,5 @@
 # `branding` is always first. Add a new patch branch here to keep it.
 branding
 patch/korean-line-map
-patch/hk-drag-word
 patch/osm-extrude
+patch/path-snap
