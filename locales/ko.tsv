@@ -6043,3 +6043,28 @@ The pictures are loaded, the terrain heights are not:	이미지는 불러왔지�
 junctions	교차로
 roundabouts	회전교차로
 Design check:	설계 검사:
+That object hangs on another itself: hang it on a free object or on a row along a road	그 오브젝트는 이미 다른 것에 걸려 있습니다: 자유 오브젝트나 도로를 따라 놓인 줄에 거세요
+That is no object to hang on	걸 수 있는 오브젝트가 아닙니다
+That object has no points to hang objects on	그 오브젝트에는 걸 수 있는 점이 없습니다
+An object something hangs on cannot be hung on another	무언가 걸린 오브젝트는 다른 것에 걸 수 없습니다
+No object to hang	걸 오브젝트가 없습니다
+Hang on an object	오브젝트에 걸기
+Hang on another point	다른 점에 걸기
+Take off what it hangs on	걸린 곳에서 떼기
+No object on the map has that IDCode	맵에 그 IDCode인 오브젝트가 없습니다
+An object cannot take its state from itself	오브젝트는 자기 자신에게 연결할 수 없습니다
+Hung on it:	걸었습니다:
+No object clicked: nothing hung	오브젝트를 클릭하지 않아 아무것도 걸지 않았습니다
+Taken off:	뗐습니다:
+Parent IDCode	부모 IDCode
+Link	연결
+Takes its state from the object with this IDCode, as OMSI 2's Parent to...	이 IDCode인 오브젝트에 연결합니다(OMSI 2의 Parent to...)
+An object can hang on a point of another ([attachObj]): a signal head on its pole's arm, a sign on its post. It goes to the point nearest where it stands.	오브젝트를 다른 오브젝트의 점에 걸 수 있습니다([attachObj]): 신호등 등기구를 기둥 팔에, 표지판을 기둥에. 지금 서 있는 곳에서 가장 가까운 점에 걸립니다.
+Its point is not one the object has: it stands at that object's own place	그 오브젝트에 없는 점 번호입니다: 그 오브젝트의 원점에 놓입니다
+Hanging on objects:	다른 오브젝트에 걸린 것:
+Hang on another…	다른 것에 걸기…
+Hang on an object…	오브젝트에 걸기…
+Then click the object to hang it on (a pole for a signal head), as OMSI 2's Attach to Object...	그다음 걸 오브젝트(등기구면 신호등 기둥)를 클릭합니다(OMSI 2의 Attach to Object...)
+Take off	떼기
+It stands free where it hung	걸려 있던 자리에 그대로 자유 오브젝트로 섭니다
+Click the object to hang it on	걸 오브젝트를 클릭하세요

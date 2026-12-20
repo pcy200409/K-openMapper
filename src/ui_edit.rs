@@ -641,6 +641,7 @@ pub fn group_properties(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library, paren
         });
     });
     link_group_section(ui, ed, lib);
+    hang_section(ui, ed, lib, None, actions);
     array_section(ui, ed, lib);
     parallel_section(ui, ed, lib);
     crate::ui_multispline::align_section(ui, ed, lib);
@@ -1406,6 +1407,7 @@ pub fn link_section(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library, k: TileKe
     let children: Vec<(TileKey, i64, String, Option<usize>)> = linked.into_iter().filter_map(|(ck, cid)| crate::selection::state_holder(doc, ck, cid).map(|(f, _, extra)| (ck, cid, name_of(&f), extra.first().and_then(|l| l.trim().parse().ok())))).collect();
     let picking = ed.link_pick == Some((k, id));
     let mut go: Option<Sel> = None;
+    let mut typed: Option<i64> = None;
     let mut set_parent: Option<Option<i64>> = None;
     let mut set_light: Option<usize> = None;
     let mut pick = false;
@@ -1469,6 +1471,7 @@ pub fn link_section(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library, k: TileKe
                     set_parent = Some(None);
                 }
             });
+            typed = idcode_row(ui, parent.as_ref().map(|p| p.0));
             if !children.is_empty() {
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("{} {}", tr("Taking their state from it:", "Берут состояние от него:"), children.len())).color(pal().text_dim));
@@ -1491,6 +1494,11 @@ pub fn link_section(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library, k: TileKe
     });
     if let Some(s) = go {
         ed.select(Some(s));
+    } else if let Some(p) = typed {
+        match ed.link_by_id(&[(k, id)], p) {
+            Ok(()) => ed.toast(tr("Linked", "Связано")),
+            Err(e) => ed.toast(e),
+        }
     } else if let Some(p) = set_parent {
         ed.set_var_parent(k, id, p);
     } else if let Some(l) = set_light {
@@ -1541,6 +1549,7 @@ pub fn link_group_section(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library) {
     let mut start = false;
     let mut stop = false;
     let mut unlink = false;
+    let mut typed: Option<i64> = None;
     section(ui, Icon::Link, &format!("{} ({linked})", tr("Linked objects", "Связанные объекты")));
     egui::Frame::new().inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.label(RichText::new(tr("An object can take its state from another ([varparent]): a signal head shows a light of its crossing's program, a stop's display its stop.", "Объект может брать состояние от другого ([varparent]): светофор показывает сигнал программы своего перекрёстка, табло остановки: свою остановку.")).small().color(pal().text_dim));
@@ -1586,9 +1595,14 @@ pub fn link_group_section(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library) {
                 unlink = true;
             }
         });
+        typed = idcode_row(ui, common);
     });
     if let Some(s) = go {
         ed.select(Some(s));
+    } else if let Some(p) = typed {
+        if let Err(e) = ed.link_by_id(&records, p) {
+            ed.toast(e);
+        }
     } else if unlink {
         ed.unlink_many(&records);
     } else if stop {
@@ -1597,6 +1611,107 @@ pub fn link_group_section(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library) {
         ed.link_pick = None;
         ed.link_pick_many = Some(records);
         ed.toast(tr("Click the object it takes its state from", "Щёлкните объект, от которого брать состояние"));
+    }
+}
+
+/// OMSI 2's "Parent to..." box: an IDCode typed in, and the object (or every one selected)
+/// takes its state from the record with that IDCode. Some(code) when the button was pressed.
+fn idcode_row(ui: &mut egui::Ui, now: Option<i64>) -> Option<i64> {
+    let key = egui::Id::new("parent idcode typed");
+    let mut v: i64 = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now.unwrap_or(0)));
+    let mut go = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(tr("Parent IDCode", "IDCode родителя")).color(pal().text_dim));
+        let r = ui.add(egui::DragValue::new(&mut v).range(1..=i64::MAX).speed(0.0));
+        go = ui.button(icons::labelled(Icon::Link, tr("Link", "Связать"))).on_hover_text(tr("Takes its state from the object with this IDCode, as OMSI 2's Parent to...", "Берёт состояние от объекта с этим IDCode, как Parent to... в OMSI 2")).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+    });
+    ui.data_mut(|d| d.insert_temp(key, v));
+    go.then_some(v)
+}
+
+/// OMSI 2's "Attach to Object...": the selected objects hung on a point of the object clicked
+/// next (`[attachObj]`), each on the point nearest where it stands; for one hanging object, what
+/// it hangs on and which point, and taking it off again.
+pub fn hang_section(ui: &mut egui::Ui, ed: &mut Editor, lib: &Library, hang: Option<&(i64, String, usize)>, actions: &mut Vec<crate::ui::Action>) {
+    let many = ed.selected_objects();
+    if many.is_empty() {
+        return;
+    }
+    let Some(doc) = ed.doc.as_ref() else { return };
+    let hung: Vec<(TileKey, i64, usize)> = many
+        .iter()
+        .filter_map(|(k, id)| doc.tiles.get(k)?.tile.attach_objects.iter().find(|o| o.id == *id && o.parent_id.is_some()).map(|o| (*k, *id, o.attach_index)))
+        .collect();
+    let one = if many.len() == 1 { hung.first().copied() } else { None };
+    let picking = ed.hang_pick.is_some();
+    let (mut start, mut stop, mut off) = (false, false, false);
+    let mut go: Option<Sel> = None;
+    let mut point: Option<(TileKey, i64, usize)> = None;
+    egui::Frame::new().inner_margin(Margin::symmetric(8, 2)).show(ui, |ui| {
+        egui::CollapsingHeader::new(icons::heading(Icon::Signpost, &format!("{} ({})", tr("Hang on an object", "Повесить на объект"), hung.len()))).id_salt("hang on").default_open(!hung.is_empty()).show(ui, |ui| {
+            ui.label(RichText::new(tr("An object can hang on a point of another ([attachObj]): a signal head on its pole's arm, a sign on its post. It goes to the point nearest where it stands.", "Объект можно повесить на точку другого ([attachObj]): светофор на консоль опоры, знак на столб. Он встаёт на ближайшую к нему точку.")).small().color(pal().text_dim));
+            match (one, hang) {
+                (Some((k, id, at)), Some((pid, file, points))) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(tr("Hangs on", "Висит на")).color(pal().text_dim));
+                        let n = lib.find(file).map(|a| a.name.clone()).unwrap_or_else(|| file.rsplit('\\').next().unwrap_or(file).to_string());
+                        if ui.link(n).on_hover_text(format!("{} {pid}", tr("Select it: IDCode", "Выбрать его: IDCode"))).clicked() {
+                            go = Some(crate::selection::as_sel(doc, k, *pid));
+                        }
+                    });
+                    if *points > 0 {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(tr("Point", "Точка")).color(pal().text_dim));
+                            let mut p = at.min(points - 1);
+                            if ui.add(egui::DragValue::new(&mut p).range(0..=points - 1).prefix("#")).changed() {
+                                point = Some((k, id, p));
+                            }
+                            ui.label(RichText::new(format!("/ {points}")).small().color(pal().text_dim));
+                        });
+                    }
+                    if at >= *points {
+                        ui.label(RichText::new(tr("Its point is not one the object has: it stands at that object's own place", "Такой точки у того объекта нет: он стоит в начале координат того объекта")).small().color(pal().warn));
+                    }
+                }
+                _ if !hung.is_empty() => {
+                    ui.label(RichText::new(format!("{} {}", tr("Hanging on objects:", "Висят на объектах:"), hung.len())).color(pal().text_dim));
+                }
+                _ => {}
+            }
+            ui.horizontal_wrapped(|ui| {
+                let label = if picking {
+                    tr("Click the object in the view… (Esc)", "Щёлкните объект в виде… (Esc)")
+                } else if !hung.is_empty() {
+                    tr("Hang on another…", "Повесить на другой…")
+                } else {
+                    tr("Hang on an object…", "Повесить на объект…")
+                };
+                if ui.add(egui::Button::new(icons::labelled(Icon::Signpost, label)).selected(picking)).on_hover_text(tr("Then click the object to hang it on (a pole for a signal head), as OMSI 2's Attach to Object...", "Затем щёлкните объект, на который вешать (опору для светофора), как Attach to Object... в OMSI 2")).clicked() {
+                    if picking {
+                        stop = true;
+                    } else {
+                        start = true;
+                    }
+                }
+                if !hung.is_empty() && ui.button(icons::labelled(Icon::LinkOff, tr("Take off", "Снять"))).on_hover_text(tr("It stands free where it hung", "Он остаётся стоять там, где висел")).clicked() {
+                    off = true;
+                }
+            });
+        });
+    });
+    if let Some(s) = go {
+        ed.select(Some(s));
+    } else if let Some((k, id, p)) = point {
+        ed.set_hang_point(k, id, p);
+    } else if off {
+        actions.push(crate::ui::Action::Unhang);
+    } else if stop {
+        ed.hang_pick = None;
+    } else if start {
+        ed.link_pick = None;
+        ed.link_pick_many = None;
+        ed.hang_pick = Some(many);
+        ed.toast(tr("Click the object to hang it on", "Щёлкните объект, на который вешать"));
     }
 }
 

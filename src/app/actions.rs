@@ -1712,6 +1712,13 @@ impl App {
                     }
                 }
             }
+            Action::Unhang => {
+                if let Some(assets) = self.assets.as_mut() {
+                    let many = self.ed.selected_objects();
+                    let n = self.ed.unhang(assets, &many);
+                    self.ed.toast(format!("{} {n}", tr("Taken off:", "Снято:")));
+                }
+            }
             Action::LeanToSurface => {
                 if let Some(assets) = self.assets.as_mut() {
                     if self.ed.lean_objects_to_surface(assets) == 0 {

@@ -864,6 +864,9 @@ pub struct Editor {
     /// Every object of a selection waiting for the one they all take their state from: the
     /// same click as `link_pick`, once for the whole selection.
     pub link_pick_many: Option<Vec<(TileKey, i64)>>,
+    /// Objects waiting for the one they are to hang on (`[attachObj]`) to be clicked: OMSI 2's
+    /// "Attach to Object...".
+    pub hang_pick: Option<Vec<(TileKey, i64)>>,
     /// The next click reads an asset off the map, or puts an object onto the spline clicked.
     pub sample: Option<Sample>,
     /// Free objects waiting for the spline they should stand on (`Sample::Attach`).
@@ -1081,6 +1084,7 @@ impl Default for Editor {
             picked: None,
             link_pick: None,
             link_pick_many: None,
+            hang_pick: None,
             sample: None,
             attach_to: Vec::new(),
             sample_browser: false,
@@ -1123,6 +1127,15 @@ fn record_point(doc: &Document, sel: Sel) -> Option<DVec3> {
         Sel::Attached(k, id) => crate::selection::attachment_first(doc, k, id).map(|ro| ro.pose.pos + DVec3::Z * 0.5),
         Sel::Spline(..) => None,
     }
+}
+
+/// Where an object hanging on another (`[attachObj]`) is drawn: at its parent's point, which
+/// needs the parent's model. A signal head hung on a pole's arm, linked to its signal cube, has
+/// its line drawn from there.
+fn hung_point(doc: &Document, assets: &mut Assets, sel: Sel) -> Option<DVec3> {
+    let Sel::Object(k, id) = sel else { return None };
+    doc.tiles.get(&k)?.tile.attach_objects.iter().find(|o| o.id == id && o.parent_id.is_some())?;
+    crate::ed_snap::pose_of_map_object(doc, assets, k, id).map(|(p, _)| p.pos)
 }
 
 /// A record of the map by its IDCode, whichever of the three kinds it is.
@@ -1721,6 +1734,7 @@ impl Editor {
         self.water_pts.clear();
         self.link_pick = None;
         self.link_pick_many = None;
+        self.hang_pick = None;
         self.sample = None;
         self.attach_to.clear();
         self.sample_browser = false;
@@ -1979,6 +1993,7 @@ mod junctions;
 mod lane_links;
 mod road_type_junctions;
 mod objects;
+mod hang;
 mod picking;
 pub mod preset_tool;
 pub mod multi_tool;

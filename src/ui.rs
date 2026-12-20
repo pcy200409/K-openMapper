@@ -204,6 +204,8 @@ pub enum Action {
     BuildRoad,
     /// Tilt selected objects to match the nearest object or spline surface underneath.
     LeanToSurface,
+    /// The selected hanging objects taken off what they hang on, standing free where they hung.
+    Unhang,
     /// The selected objects turned into ground (the Terrain tool's Objects to ground).
     ObjectsToGround,
     /// Move the camera over this point (the overview map).
@@ -337,6 +339,9 @@ pub struct UiState {
     /// The lights of the program the selected object's `[varparent]` runs (its file, the
     /// lights' names), for a signal head's properties.
     pub parent_lights: Option<(String, Vec<String>)>,
+    /// What the one selected object hangs on (`[attachObj]`): its IDCode, its file and how
+    /// many points it has.
+    pub hang_parent: Option<(i64, String, usize)>,
     /// The map's `picture.jpg` as shown in the map's properties, with its file time.
     map_picture: Option<(PathBuf, Option<std::time::SystemTime>, Option<egui::TextureHandle>)>,
     /// When the picture's file was last looked at (once a second: a file system call a frame
@@ -418,6 +423,7 @@ impl Default for UiState {
             pbr_made: None,
             obj_info: None,
             parent_lights: None,
+            hang_parent: None,
             map_picture: None,
             map_picture_looked: None,
             geo: Default::default(),
