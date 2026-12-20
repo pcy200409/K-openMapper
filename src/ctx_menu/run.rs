@@ -114,6 +114,18 @@ pub fn run(d: &Do, t: Target, at: Option<DVec3>, r: &mut Run) {
                 toast_n(ed, tr("Set into the lanes:", "Вставлено в полосы:"), n);
             }
         }
+        Do::CubesHere(main) => {
+            if let (Some(a), Some(g), Target::Spline(k, id)) = (r.assets.as_deref_mut(), at, t) {
+                let (n, there) = ed.cubes_at_road_end(a, k, id, g.truncate(), *main);
+                if n > 0 {
+                    toast_n(ed, tr("Signal cubes put:", "Поставлено кубов светофора:"), n);
+                } else if there > 0 {
+                    ed.toast(tr("Every lane there has its cube already", "На каждой полосе там уже есть куб"));
+                } else {
+                    ed.toast(tr("No lane leaves the road at that end, or the cube set is not found", "С этого конца дороги не выезжает ни одна полоса, или набор кубов не найден"));
+                }
+            }
+        }
         Do::LinkCubes => {
             let (n, there) = r.assets.as_deref_mut().map(|a| ed.link_selected_cubes(a)).unwrap_or((0, 0));
             if n > 0 {

@@ -208,6 +208,29 @@ impl Editor {
     }
 }
 
+/// The cube set a row of cubes is put from when none has been placed: KOR_CrossSet_Custom's
+/// six-lane four-way set, as the Korean maps most use.
+pub(crate) const CUBE_SET: &str = "Sceneryobjects\\KOR_CrossSet_Custom\\6Lane\\4way\\(2)\\";
+
+/// The cube files of a row across `lanes` lanes, the lane nearest the middle of the road
+/// first: the turn-across cube (`_Left`) on that one, the plain one on the rest. `main`: the
+/// major road's cubes (`Main`), else the minor's (`Side`).
+pub(crate) fn row_files(folder: &str, main: bool, lanes: usize) -> Vec<String> {
+    let base = if main { "Main" } else { "Side" };
+    (0..lanes).map(|i| format!("{folder}{base}{}.sco", if i == 0 { "_Left" } else { "" })).collect()
+}
+
+/// The folder of a cube set: that of `last` (the object chosen last) when it is one of a set's
+/// cubes (Main, Side and their _Left), else [`CUBE_SET`].
+pub(crate) fn set_folder(last: Option<&str>) -> String {
+    last.and_then(|f| {
+        let (dir, name) = f.rsplit_once('\\')?;
+        let stem = name.to_lowercase();
+        ["main.sco", "main_left.sco", "side.sco", "side_left.sco"].contains(&stem.as_str()).then(|| format!("{dir}\\"))
+    })
+    .unwrap_or_else(|| CUBE_SET.to_string())
+}
+
 /// A crossing a signal head could take its light from ([`Editor::light_holder`]): where it
 /// stands and, for a signal cube, where its lane leaves it, the way its traffic goes and
 /// whether its light is for the turn across.
@@ -263,6 +286,83 @@ impl Editor {
         let holders: Vec<Holder> = found.iter().map(|f| f.2).collect();
         let i = holder_for(head, turns_across(file, left_hand), &holders)?;
         Some((found[i].0, found[i].1.clone(), found[i].2.way.map(|w| w.1)))
+    }
+
+    /// A signal cube on each lane leaving road `id` at its end nearer `click` (the approach to a
+    /// junction, stopped at the stop line), set on the lane's end as "Into the lane ends" sets
+    /// one: `_Left` on the lane nearest the middle of the road (on a left-hand map, nearest
+    /// it too: the lane turning across), `Main` or `Side` on the others. From the set of the
+    /// cube chosen last, else [`CUBE_SET`]. A lane with a cube on it already is left; one undo
+    /// step. How many were put, and how many lanes had one.
+    pub fn cubes_at_road_end(&mut self, assets: &mut Assets, k: TileKey, id: i64, click: DVec2, main: bool) -> (usize, usize) {
+        let Some(doc) = self.doc.as_ref() else { return (0, 0) };
+        let Some(s) = doc.spline(k, id).filter(|s| !s.deleted) else { return (0, 0) };
+        let curve = omsi_geometry::SplineCurve::from_map(s, tile_origin(k));
+        let (p0, p1) = (curve.point_at(0.0), curve.point_at(s.length));
+        let end = if (p0.truncate() - click).length() <= (p1.truncate() - click).length() { p0 } else { p1 };
+        let (lanes, _) = crate::lanes::near(doc, assets, end.truncate(), 25.0);
+        // traffic leaving this road at that end, the way it goes on
+        let mut out: Vec<(DVec3, DVec2)> = Vec::new();
+        for l in lanes.iter().filter(|l| l.kind == 0 && l.spline.map(|(sk, sid, _)| (sk, sid) == (k, id)).unwrap_or(false)) {
+            for e in l.ends() {
+                if e.exit && (e.pos.truncate() - end.truncate()).length() < 15.0 {
+                    out.push((e.pos, roads::dir(e.heading)));
+                }
+            }
+        }
+        if out.is_empty() {
+            return (0, 0);
+        }
+        // the lane nearest the middle first: leftmost going on (rightmost on a left-hand map)
+        let ahead = out[0].1;
+        let side = if doc.global.left_hand_traffic { -1.0 } else { 1.0 };
+        let across = DVec2::new(ahead.y, -ahead.x);
+        out.sort_by(|a, b| (a.0.truncate().dot(across) * side).total_cmp(&(b.0.truncate().dot(across) * side)));
+        out.dedup_by(|a, b| (a.0 - b.0).truncate().length() < 0.3);
+        let folder = set_folder(self.object_type.as_deref());
+        let files = row_files(&folder, main, out.len());
+        // where each goes, and whether a cube stands there already
+        let mut put: Vec<(String, DVec3, f64, bool)> = Vec::new();
+        let mut there = 0;
+        for ((at, way), file) in out.iter().zip(files) {
+            // (once, on a click: the set's cubes may not be read yet)
+            let Some(model) = assets.object_wait(&file, 5000) else { continue };
+            let Some((pos, heading)) = super::path_snap::set_after(&model, *at, *way) else { continue };
+            let taken = doc.tiles.iter().any(|(tk, t)| {
+                let org = tile_origin(*tk);
+                t.tile.objects.iter().any(|o| (org + DVec2::new(o.pos[0], o.pos[1]) - pos.truncate()).length() < 0.5 && assets.object(&o.file).map(|m| super::path_snap::takes_lanes(&m)).unwrap_or(false))
+            });
+            if taken {
+                there += 1;
+                continue;
+            }
+            put.push((file, pos, heading, model.abs_height));
+        }
+        if put.is_empty() {
+            return (0, there);
+        }
+        let Some(doc) = self.doc.as_mut() else { return (0, there) };
+        self.history.begin(tr("Signal cubes", "Кубы светофора"));
+        self.history.touch_global(doc);
+        let mut made = Vec::new();
+        for (file, pos, heading, abs) in &put {
+            let tk = tile_of(pos.truncate());
+            if !doc.tiles.contains_key(&tk) {
+                continue;
+            }
+            self.history.touch_tile(doc, tk);
+            let org = tile_origin(tk);
+            let z = if *abs { pos.z } else { let up = pos.z - doc.ground(pos.truncate()); if up.abs() > 0.05 { up } else { 0.0 } };
+            let id = doc.new_id();
+            let t = doc.tiles.get_mut(&tk).unwrap();
+            t.tile.objects.push(MapObject { file: file.clone(), id, pos: [pos.x - org.x, pos.y - org.y, z], rot: [*heading, 0.0, 0.0], ..Default::default() });
+            t.touch_content();
+            made.push(Sel::Object(tk, id));
+        }
+        self.history.commit();
+        let n = made.len();
+        self.set_selection(made);
+        (n, there)
     }
 
     /// The nearest point within `reach` of `at` (across the ground) of a free object that
@@ -409,6 +509,15 @@ mod tests {
         let plate = [Holder { pos: DVec2::new(100.0, 0.0), way: None }];
         assert_eq!(holder_for(DVec2::new(110.0, 5.0), false, &plate), Some(0));
         assert_eq!(holder_for(DVec2::new(160.0, 5.0), false, &plate), None);
+    }
+
+    #[test]
+    fn a_row_of_cubes_is_put_from_the_set_of_the_cube_chosen_last() {
+        assert_eq!(row_files("S\\", true, 3), vec!["S\\Main_Left.sco", "S\\Main.sco", "S\\Main.sco"]);
+        assert_eq!(row_files("S\\", false, 2), vec!["S\\Side_Left.sco", "S\\Side.sco"]);
+        assert_eq!(set_folder(Some("Sceneryobjects\\X\\4Lane\\Side_Left.sco")), "Sceneryobjects\\X\\4Lane\\");
+        assert_eq!(set_folder(Some("Sceneryobjects\\tree.sco")), CUBE_SET);
+        assert_eq!(set_folder(None), CUBE_SET);
     }
 
     #[test]

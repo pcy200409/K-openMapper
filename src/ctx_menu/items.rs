@@ -122,6 +122,9 @@ pub enum Do {
     ToLanes,
     /// From signal cubes, the AI paths through the junction to the lanes leaving it.
     LinkCubes,
+    /// A signal cube on each lane leaving the road at the end clicked: the major road's (Main)
+    /// or the minor's (Side).
+    CubesHere(bool),
     ResetRotation,
     ResetScale,
     OntoRoad,
@@ -202,6 +205,7 @@ impl Do {
             Do::LeanSurface => Icon::Layers,
             Do::Upright | Do::ResetRotation => Icon::Restart,
             Do::AlongRoad | Do::OntoRoad | Do::ToLanes | Do::LinkCubes => Icon::Road,
+            Do::CubesHere(_) => Icon::Junction,
             Do::OffRoad => Icon::LinkOff,
             Do::ResetScale => Icon::Scale,
             Do::LevelUnder | Do::Level(_) => Icon::Flatten,
@@ -271,6 +275,8 @@ impl Do {
             Do::AlongRoad => tr("Along the nearest road", "Вдоль ближайшей дороги").into(),
             Do::ToLanes => tr("Into the lane ends", "В концы полос").into(),
             Do::LinkCubes => tr("Lanes out of the junction", "Полосы из перекрёстка").into(),
+            Do::CubesHere(true) => tr("Signal cubes: major road (Main)", "Кубы светофора: главная дорога (Main)").into(),
+            Do::CubesHere(false) => tr("Signal cubes: minor road (Side)", "Кубы светофора: второстепенная дорога (Side)").into(),
             Do::ResetRotation => tr("Reset rotation", "Сбросить поворот").into(),
             Do::ResetScale => tr("Reset scale", "Сбросить масштаб").into(),
             Do::OntoRoad => tr("Put on the nearest road", "Поставить на ближайшую дорогу").into(),
@@ -401,6 +407,7 @@ impl Do {
             Do::CompleteTo => crate::complete::help(),
             Do::PolygonFromSplines => tr("A flat polygon object inside the selected splines (a square, a car park)", "Плоский многоугольник внутри выделенных сплайнов (площадь, парковка)"),
             Do::AiPathsObject => tr("The lanes of the selected splines (invisible AI splines or whole roads) become the [path]s of one object of their own, an AI cube, saved as a standalone .sco and opened in the crossing editor", "Полосы выделенных сплайнов (невидимых сплайнов ИИ или целых дорог) становятся путями [path] отдельного объекта (куба ИИ), сохраняются как самостоятельный .sco и открываются в редакторе перекрёстков"),
+            Do::CubesHere(_) => tr("At the end of the road nearer the click (stopped at the stop line), a signal cube on each lane leaving it, set on the lane's end: the turn-across cube (_Left) on the lane nearest the middle, the others plain. From the set of the cube chosen last in the catalogue, else KOR_CrossSet_Custom 6Lane 4way (2). Lanes with a cube already are left", "На конце дороги ближе к клику (обрезанной у стоп-линии) куб светофора на каждой выезжающей полосе, на конце полосы: куб поворота (_Left) на полосе ближе к середине, на остальных обычный. Из набора куба, выбранного в каталоге последним, иначе KOR_CrossSet_Custom 6Lane 4way (2). Полосы с кубом остаются"),
             Do::JunctionHere => tr("Where roads meet or cross within 25 m of the click, a junction is made, as Auto-Junction makes them", "Где дороги встречаются или пересекаются в 25 м от клика, делается перекрёсток, как это делает авто-перекрёсток"),
             Do::BayHere => tr("A bus bay on the side of the road that was clicked, with the bay settings of the Roads tool", "Автобусный карман с той стороны дороги, где был клик, с настройками кармана инструмента «Дороги»"),
             Do::SplineEditor(_) => tr("Edit this spline's .sli: its cross-section, textures and paths", "Править .sli этого сплайна: сечение, текстуры и пути"),
@@ -647,6 +654,7 @@ pub fn items(t: &Target, f: &Facts) -> Vec<Item> {
             v.push(Item::Sub(tr("Objects along it", "Объекты вдоль неё"), Icon::Fence, tr("Rows of lamps, posts or trees along the road", "Ряды фонарей, столбов или деревьев вдоль дороги"), vec![Item::Panel(Panel::Rows)]));
             let needs = if !f.assets { Some(tr("The models are not loaded yet", "Модели ещё не загружены")) } else { None };
             v.push(on(Do::JunctionHere, needs));
+            v.push(Item::Sub(tr("Signal cubes", "Кубы светофора"), Icon::Junction, tr("A signal cube on each lane at the end of the road, as junctions are signalled in OMSI 2's editor", "Куб светофора на каждой полосе в конце дороги, как светофоры ставят в редакторе OMSI 2"), vec![on(Do::CubesHere(true), needs), on(Do::CubesHere(false), needs)]));
             v.push(on(Do::BayHere, needs.or(unless(f.road_here, tr("Right-click on the road where the bay is to be", "Кликните правой кнопкой по дороге там, где нужен карман")))));
             if let Some(file) = &f.file {
                 v.push(ok(Do::SplineEditor(file.clone())));
