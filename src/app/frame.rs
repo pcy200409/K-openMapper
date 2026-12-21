@@ -415,6 +415,7 @@ impl App {
                 }
                 self.ui.views.follow(self.ed.doc.as_ref().map(|d| d.dir.as_path()));
                 self.ui.views.window(&ctx, &mut self.cam);
+                self.osm.kr.key = self.prefs.geo.key(crate::geo::sources::VWORLD).map(str::to_string);
                 self.osm.window(&ctx, &mut self.ed, &self.lib, self.geo.georef());
                 self.gtfs.window(&ctx, &mut self.ed, &self.lib, self.geo.georef());
                 self.trace.window(&ctx, &mut self.ed, &self.lib, self.geo.georef());
@@ -549,7 +550,18 @@ impl App {
                 text += &format!(" · {} {} · {} {}/{}", tr("lines:", "линий:"), added.lines, tr("trips found their way:", "рейсов с путём:"), added.routed, added.trips);
             }
             if !b.buildings.is_empty() {
-                let (mut n, unfit) = self.ed.place_osm_buildings(assets, &b.buildings, &b.pool, b.extrude);
+                // (the Korean packs first; OMSI's own, other countries' and the rest only for
+                // the outlines none of them fits)
+                let mut n = 0;
+                let mut unfit = b.buildings.clone();
+                for tier in crate::kr_public::building_tiers(&b.pool) {
+                    if unfit.is_empty() {
+                        break;
+                    }
+                    let (k, rest) = self.ed.place_osm_buildings(assets, &unfit, &tier, b.extrude);
+                    n += k;
+                    unfit = rest;
+                }
                 // (those no model fits: built from their outlines)
                 if let (true, false, Some(doc), Some(roots)) = (b.extrude, unfit.is_empty(), self.ed.doc.as_mut(), &self.roots) {
                     match crate::osm_extrude::build(doc, &mut self.ed.history, roots, &map_name, &unfit) {

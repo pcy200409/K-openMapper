@@ -97,7 +97,7 @@ impl Editor {
                                     if roads::signed_deg(inward - on).abs() < 30.0 && to.length() > rr + 0.6 && disc >= 0.0 {
                                         let t = -b - disc.sqrt();
                                         if let Some(seg) = roads::straight(p, p + d * t).filter(|_| t > 0.0) {
-                                            let start = Anchor { pos: tip, heading: seg.heading, spline: Some(end), mid: None };
+                                            let start = Anchor { pos: tip, heading: seg.heading, spline: Some(end), mid: None, mirror: None };
                                             if self.lay_road(assets, &file, &[seg], tip.z, z, start, None, half).is_some() {
                                                 done += 1;
                                                 continue;
@@ -135,7 +135,7 @@ impl Editor {
             let Some(kept) = kept else { continue };
             // (from where the road now really ends: a cut near a joint stops at the joint)
             let Some((p, segs)) = crate::roundabout::back_along(doc, kept, 0.0).and_then(|(p, h)| Some((p, crate::roundabout::entry_bending(c, r, p.truncate(), h, towards, straight, tightest)?))) else { continue };
-            let start = Anchor { pos: p, heading: segs[0].heading, spline: Some(kept), mid: None };
+            let start = Anchor { pos: p, heading: segs[0].heading, spline: Some(kept), mid: None, mirror: None };
             let pieces = roads::split(&segs, 50.0);
             if self.lay_road(assets, &file, &pieces, p.z, z, start, None, half).is_some() {
                 done += 1;

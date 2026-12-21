@@ -131,6 +131,7 @@ fn lanes_at(model: &SplineModel, mirror: f64, ai: usize, at_end: bool, place: im
 }
 
 /// One `[path]` record (object frame = world less the junction's centre).
+#[derive(Clone, Copy)]
 struct PathRec {
     seg: Seg,
     z0: f64,
@@ -404,6 +405,52 @@ fn corner_footways(mesh: &Mesh, arms: &[ArmGeo], lanes: &[LaneEnd], centre: DVec
             run += seg.length;
             seg.start -= c2;
             out.push(PathRec { seg, z0, z1: z(run), kind: 1, width: a.width.max(1.5), direction: 2, blinker: 0, light: None, from: None });
+        }
+    }
+    out
+}
+
+/// The paths laid on the plate's roadway: a way runs as a straight rise from one lane end to
+/// the other, while the roadway is a fan of planes from the middle to the arms' ends, and on a
+/// slope the two parted by up to a metre and more in its middle (a wall to the tyres, the bus
+/// sunk into the plate); and a turning lane's mouth, inside the plate where no road joins,
+/// had its lanes' ends as far under the roadway. Each piece that strays from the roadway more
+/// than 8 cm is cut in two and its heights taken from the roadway. An end near the roadway
+/// (within 30 cm: where a road joins, the lane's own lift over it) stays where it was, its lift
+/// carried along; one further off is laid on the roadway. Pieces off the roadway are left as
+/// they are. (Two pieces meeting at a point both come to the same height there.)
+fn on_roadway(recs: Vec<PathRec>, mesh: &Mesh) -> Vec<PathRec> {
+    let mut out = Vec::with_capacity(recs.len());
+    for r in recs {
+        let s = r.seg;
+        // (an end on the roadway's very edge, a turning lane's approach where its road ends,
+        // read half a metre in)
+        let near = |a: f64, b: f64| mesh.roadway_z(s.point(a)).or_else(|| mesh.roadway_z(s.point(b)));
+        let inward = s.length.min(0.5);
+        let (Some(r0), Some(r1)) = (near(0.0, inward), near(s.length, s.length - inward)) else {
+            out.push(r);
+            continue;
+        };
+        let lift = |z: f64, rz: f64| if (z - rz).abs() < 0.3 { z - rz } else { 0.0 };
+        let (lift0, lift1) = (lift(r.z0, r0), lift(r.z1, r1));
+        // the height at `a` m along it: the roadway's, with the lift carried from end to end
+        let z_at = |a: f64| -> Option<f64> {
+            let t = if s.length > 1e-9 { a / s.length } else { 0.0 };
+            mesh.roadway_z(s.point(a)).map(|z| z + lift0 + (lift1 - lift0) * t)
+        };
+        // (the cuts, halving each piece that strays, down to 2 m)
+        let mut cuts: Vec<(f64, f64)> = vec![(0.0, r0 + lift0), (s.length, r1 + lift1)];
+        let mut i = 0;
+        while i + 1 < cuts.len() {
+            let ((a, za), (b, zb)) = (cuts[i], cuts[i + 1]);
+            let m = (a + b) * 0.5;
+            match z_at(m) {
+                Some(zm) if b - a > 2.0 && (zm - (za + zb) * 0.5).abs() > 0.08 => cuts.insert(i + 1, (m, zm)),
+                _ => i += 1,
+            }
+        }
+        for (n, w) in cuts.windows(2).enumerate() {
+            out.push(PathRec { seg: s.piece(w[0].0, w[1].0), z0: w[0].1, z1: w[1].1, light: if n == 0 { r.light } else { None }, ..r });
         }
     }
     out
@@ -2374,6 +2421,7 @@ pub(crate) fn make_with_surface(doc: &mut Document, assets: &mut Assets, content
         // (OMSI's order: x, height, forward)
         let _ = write!(body, "[splinehelper]\n{file}\n{}\n{}\n{}\n{}\n0.1\n0\n\n", num(p.x), num(p.z), num(p.y), num(roads::norm_deg(g.out + 180.0)));
     }
+    let recs = on_roadway(recs, &mesh);
     for p in &recs {
         let s = &p.seg;
         let grad = if s.length > 0.01 { (p.z1 - p.z0) / s.length } else { 0.0 };

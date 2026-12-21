@@ -273,8 +273,23 @@ impl Editor {
                 // (the face of an object under the cursor: the end laid on a bridge's deck, a
                 // platform or a ramp, at that face's height. A junction plate or the end of a
                 // lane it is to join comes first.)
+                // (an end dropped on the free end of a spline of its own kind, the same type the
+                // same way round: it goes onto that end, at its height and in line with it, and
+                // the two are linked when it is let go, as a road drawn on from it is)
+                self.reshape_join = match (h, ai, self.reshape_plate, &lane) {
+                    (Handle::Start | Handle::End, false, None, None) => self
+                        .join_end_near(assets, k, id, h == Handle::End, c.truncate())
+                        .map(|(x, q, arrive)| (h == Handle::End, Some(x), q, arrive))
+                        // (a footway's end on the end of the footway round a plate's corner or
+                        // at a road's end: laid on it, nothing to link)
+                        .or_else(|| self.walk_end_for(assets, k, id, h == Handle::End, c.truncate()).map(|(q, arrive)| (h == Handle::End, None, q, arrive))),
+                    _ => None,
+                };
+                if let Some((_, _, q, _)) = self.reshape_join {
+                    p = q.truncate();
+                }
                 let surf = match (h, self.snap_surface, self.reshape_plate, &lane) {
-                    (Handle::Start | Handle::End, true, None, None) => self.surface,
+                    (Handle::Start | Handle::End, true, None, None) if self.reshape_join.is_none() => self.surface,
                     _ => None,
                 };
                 if let Some(q) = surf {
@@ -286,6 +301,10 @@ impl Editor {
                 let ground = |q: DVec2| doc.ground(q);
                 self.reshape = Some(match h {
                     Handle::Start | Handle::End => match (&lane, surf) {
+                        _ if self.reshape_join.is_some() => {
+                            let (_, _, q, arrive) = self.reshape_join.unwrap();
+                            reshape::drag_end_onto(doc, k, id, h == Handle::End, q, arrive, &locked)
+                        }
                         (Some(a), _) => reshape::drag_end_aligned(doc, k, id, h == Handle::End, p, roads::norm_deg(a.heading + 180.0), &ground, &|_| false).or_else(|_| reshape::drag_end(doc, k, id, h == Handle::End, p, &ground, &locked)),
                         (None, Some(q)) => reshape::drag_end_at(doc, k, id, h == Handle::End, q.truncate(), q.z, &locked),
                         (None, None) => reshape::drag_end(doc, k, id, h == Handle::End, p, &ground, &locked),

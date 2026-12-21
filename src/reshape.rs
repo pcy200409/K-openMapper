@@ -158,6 +158,12 @@ pub fn drag_end_aligned(doc: &Document, k: TileKey, id: i64, at_end: bool, p: DV
     carry_end(doc, k, id, at_end, p, arrive, ground(p) - ground(old.truncate()), locked)
 }
 
+/// Drag a spline's end onto `q` (place and height) and have it arrive heading `arrive`: onto
+/// the free end of a spline of its own kind, in line with it, the two to be linked.
+pub fn drag_end_onto(doc: &Document, k: TileKey, id: i64, at_end: bool, q: DVec3, arrive: f64, locked: &dyn Fn(DVec2) -> bool) -> Result<Plan, &'static str> {
+    end_to(doc, k, id, at_end, q.truncate(), Some(arrive), q.z, locked)
+}
+
 /// Drag a spline's end to `p` and put it at the height `zp`: the place and height a face of an
 /// object was met at under the cursor (a bridge's deck, a platform, a ramp), rather than the
 /// ground's height plus the height the end kept above it.

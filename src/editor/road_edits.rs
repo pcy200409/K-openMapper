@@ -193,12 +193,78 @@ impl Editor {
                     let (seen, pos) = crate::end_snap::catch(q, along, heading, end_mid, new_mid, starting, false);
                     let d = (seen.truncate() - p).length();
                     if d < within && end.as_ref().map(|b| d < b.0).unwrap_or(true) {
-                        end = Some((d, Anchor { pos, heading, spline: None, mid: None }, s.file.clone()));
+                        end = Some((d, Anchor { pos, heading, spline: None, mid: None, mirror: None }, s.file.clone()));
                     }
                 }
             }
         }
         end.map(|m| (m.1, Some(m.2)))
+    }
+
+    /// The free end of a spline of the same type as spline `id` near `p`, for its end
+    /// (`at_end`, else its start) dragged there to join it: (that end: tile, IDCode, whether it
+    /// is its end; where it is; the way the dragged end arrives there, in line with it). Only
+    /// when the dragged end is free itself, ends join (the option on, Ctrl not held), and the
+    /// two run the same way round: an end met by a start with the same mirror, an end met by
+    /// an end with the other (a profile the same both sides of its line: either).
+    pub(super) fn join_end_near(&self, assets: &mut Assets, k: TileKey, id: i64, at_end: bool, p: DVec2) -> Option<((TileKey, i64, bool), DVec3, f64)> {
+        if !self.snap_roads || self.ctrl_held {
+            return None;
+        }
+        let doc = self.doc.as_ref()?;
+        let me = doc.spline(k, id)?;
+        if (at_end && me.next_id != 0) || (!at_end && me.prev_id != 0) {
+            return None;
+        }
+        let m = assets.spline(&me.file)?;
+        let even = crate::end_snap::profile_middle(&m, false).abs() < 0.1;
+        let within = (m.half_width as f64).clamp(1.5, 4.0);
+        let mut best: Option<(f64, (TileKey, i64, bool), DVec3, f64)> = None;
+        for (tk, t) in &doc.tiles {
+            let org = tile_origin(*tk);
+            for s in t.tile.splines.iter().filter(|s| !s.deleted && s.id != id && s.file.eq_ignore_ascii_case(&me.file)) {
+                let start = DVec2::new(org.x + s.pos[0], org.y + s.pos[1]);
+                if !roads::can_reach(start, s.length, p, within) {
+                    continue;
+                }
+                let c = omsi_geometry::SplineCurve::from_map(s, org);
+                // (each free end, and the way along it towards that end)
+                for (free, its_end, q, toward) in [(s.prev_id == 0, false, c.point_at(0.0), roads::norm_deg(s.heading + 180.0)), (s.next_id == 0, true, c.end_point(), roads::norm_deg(c.heading_at(s.length)))] {
+                    if !free || (!even && (s.mirror != me.mirror) != (its_end == at_end)) {
+                        continue;
+                    }
+                    let d = (q.truncate() - p).length();
+                    if d < within && best.as_ref().is_none_or(|b| d < b.0) {
+                        best = Some((d, (*tk, s.id, its_end), q, roads::norm_deg(toward + 180.0)));
+                    }
+                }
+            }
+        }
+        best.map(|b| (b.1, b.2, b.3))
+    }
+
+    /// The footway end the type being drawn is laid on near `p` ([`Editor::snap_walk_end`]),
+    /// with the option on and Ctrl not held.
+    pub(super) fn walk_snap(&self, assets: &mut Assets, p: DVec2) -> Option<(f64, Anchor)> {
+        if self.drawing_paths() || !self.snap_roads || self.ctrl_held {
+            return None;
+        }
+        let rel = self.road_type.clone()?;
+        // (going on from a footway end already, the end it runs to keeps the mirror chosen there)
+        let mirror = self.road_start.as_ref().and_then(|s| s.0.mirror);
+        self.snap_walk_end(assets, &rel, p, 5.0, self.road_start.is_none(), mirror)
+    }
+
+    /// For spline `id`'s end (`at_end`, else its start) dragged near `p`: the footway end it
+    /// is laid on, as (where that end goes, the way it arrives there).
+    pub(super) fn walk_end_for(&self, assets: &mut Assets, k: TileKey, id: i64, at_end: bool, p: DVec2) -> Option<(DVec3, f64)> {
+        if !self.snap_roads || self.ctrl_held {
+            return None;
+        }
+        let s = self.doc.as_ref()?.spline(k, id)?;
+        let (file, mirror) = (s.file.clone(), s.mirror);
+        let (_, a) = self.snap_walk_end(assets, &file, p, 4.0, !at_end, Some(mirror))?;
+        Some((a.pos, roads::norm_deg(a.heading + 180.0)))
     }
 
     /// A road's end (either) lies within a metre of `p`.
@@ -228,7 +294,9 @@ impl Editor {
         if !self.snap_roads || self.ctrl_held {
             return false;
         }
-        self.drawing_paths() || self.road_type.as_deref().and_then(|r| assets.spline(r)).map(|m| m.joinable()).unwrap_or(true)
+        // (a footway is never joined into a road or a junction, even one drawn wide across its
+        // line, as the Korean packs' are: it goes on from footway ends instead, `walk_ends`)
+        self.drawing_paths() || self.road_type.as_deref().and_then(|r| assets.spline(r)).map(|m| m.joinable() && !walk_ends::is_footway(&m)).unwrap_or(true)
     }
 
     /// The type being drawn is a track (rails meet in switches, not junctions).
@@ -419,6 +487,12 @@ impl Editor {
             self.snap_end_point(assets, c.truncate(), 5.0)
         } else {
             None
+        };
+        // (a footway drawn to the end of another that is no spline's end - round a plate's
+        // corner, or a road's footway - is laid on it: `walk_ends`. The nearer one wins.)
+        let found = match (self.walk_snap(assets, c.truncate()), found) {
+            (Some((d, a)), f) if f.as_ref().is_none_or(|f| (f.0.pos.truncate() - c.truncate()).length() > d) => Some((a, None)),
+            (_, f) => f,
         };
         self.road_snap_file = found.as_ref().and_then(|f| f.1.clone());
         let snap = found.map(|f| f.0);
@@ -744,7 +818,13 @@ impl Editor {
             Some(p) if p.len() == pieces.len() + 1 => p,
             _ => {
                 let doc = self.doc.as_ref()?;
-                self.road_heights(assets, doc, &pieces, z0, z1)
+                let mut p = self.road_heights(assets, doc, &pieces, z0, z1);
+                // (following the ground, a road drawn on from another goes on at its grade:
+                // no crease where the click was)
+                if self.auto_terrain && !self.keep_height {
+                    carry_grades(doc, &mut p, start.spline, end.as_ref().and_then(|e| e.spline));
+                }
+                p
             }
         };
         // (on a left-hand map a road whose lanes keep right is laid mirrored, which turns its
@@ -752,7 +832,7 @@ impl Editor {
         let keeps_left_map = self.doc.as_ref().map(|d| d.global.left_hand_traffic).unwrap_or(false);
         let mirror = {
             let from_start = start.spline.and_then(|(k, id, _)| self.doc.as_ref()?.spline(k, id)).filter(|s| s.file.eq_ignore_ascii_case(rel)).map(|s| s.mirror);
-            from_start.unwrap_or_else(|| keeps_left_map && assets.spline(rel).map(|m| keeps_right(&m) && symmetric(&m)).unwrap_or(false))
+            from_start.or(start.mirror).or(end.as_ref().and_then(|e| e.mirror)).unwrap_or_else(|| keeps_left_map && assets.spline(rel).map(|m| keeps_right(&m) && symmetric(&m)).unwrap_or(false))
         };
         let doc = self.doc.as_mut()?;
         let mut made: Vec<(TileKey, i64)> = Vec::new();
@@ -850,7 +930,7 @@ impl Editor {
         }
         // (a road laid on a surface keeps that surface: the ground under it is not raised up to it)
         if !designed && self.follow_ground && self.auto_terrain && !self.keep_height && !self.snap_surface && !(self.tool == Tool::Logic) {
-            conform_ground(doc, &curves, half);
+            conform_ground_beside(doc, &curves, half);
         }
         // (the step stays open: the caller may cut the road it joined, in the same step)
         Some(made)
@@ -1766,6 +1846,17 @@ impl Editor {
     pub(super) fn loose_ends_joined(&mut self, assets: &mut Assets) -> usize {
         let (Some(content), asphalt) = (self.content_dir.clone(), self.asphalt.clone()) else { return 0 };
         let Some(doc) = self.doc.as_ref() else { return 0 };
+        // (the ends a plate holds already, at its helpers: no loose ends. Taken for loose, a
+        // second plate was laid over nearly every junction, the same or a few metres off: on
+        // the flat one hid the other, on a slope one's kerbs stood across the other's roadway)
+        let mut held: Vec<DVec2> = Vec::new();
+        for (k, t) in &doc.tiles {
+            for o in t.tile.objects.iter().filter(|o| is_own_junction(&o.file)) {
+                let Some((abs, helpers)) = plate_helpers(&content, assets, &o.file) else { continue };
+                held.extend(selection::helper_points(doc, *k, o.id, abs, &helpers).iter().map(|(p, _)| p.truncate()));
+            }
+        }
+        let is_held = |q: DVec3| held.iter().any(|h| (*h - q.truncate()).length() < 0.6);
         // the free ends of roads, heading out (not those at the map's edge)
         let mut ends: Vec<(crate::junction::Arm, DVec3, f64)> = Vec::new();
         for (k, t) in &doc.tiles {
@@ -1777,7 +1868,7 @@ impl Editor {
                 }
                 let c = omsi_geometry::SplineCurve::from_map(s, org);
                 for (free, q, at_end, on) in [(s.prev_id == 0, c.point_at(0.0), false, roads::norm_deg(s.heading + 180.0)), (s.next_id == 0, c.end_point(), true, roads::norm_deg(c.heading_at(s.length)))] {
-                    if free && doc.tiles.contains_key(&tile_of(q.truncate() + roads::dir(on) * 6.0)) {
+                    if free && !is_held(q) && doc.tiles.contains_key(&tile_of(q.truncate() + roads::dir(on) * 6.0)) {
                         ends.push((crate::junction::Arm { key: *k, id: s.id, at_end }, q, on));
                     }
                 }
@@ -1823,7 +1914,33 @@ impl Editor {
             groups.push((centre, facing.iter().map(|&j| ends[j].0).collect()));
         }
         let mut made = 0;
+        let mut folded = false;
         for (centre, mut arms) in groups {
+            // (a plate already standing there: a second laid over it, on a slope the two at
+            // different heights, one's kerbs and footways across the other's roadway, a wall to
+            // the tyres. The ends are taken into that one instead, made again with them all;
+            // or, all of them a junction too complex for a plate, it is left as it is)
+            if let Some((jk, jid, held)) = self.plate_over(assets, &content, centre, &arms) {
+                let Some(doc) = self.doc.as_mut() else { break };
+                let mut all = held.clone();
+                all.extend(arms.iter().copied().filter(|a| !held.iter().any(|h| h.id == a.id && h.at_end == a.at_end)));
+                let mid = (centre + doc.object(jk, jid).map(|o| tile_origin(jk).extend(0.0) + DVec3::from(o.pos)).unwrap_or(centre)) * 0.5;
+                let outs: Vec<f64> = arm_ends_world(doc, &all).iter().map(|e| roads::heading_of(e.truncate() - mid.truncate())).collect();
+                if let Some(why) = crate::osm_korean::complexity(&outs) {
+                    log::info!("osm: road ends left loose at ({:.0}, {:.0}) beside junction {jid}, left loose: {why}", centre.x, centre.y);
+                    continue;
+                }
+                self.history.touch_tile(doc, jk);
+                let held = fold_into_plate(doc, assets, &content, jk, jid, centre);
+                let pending = self.pending_arms.entry(jid).or_default();
+                pending.extend(held);
+                pending.extend(arms.iter().copied());
+                self.pending_rebuild.push(jid);
+                folded = true;
+                log::info!("osm: road ends left loose at ({:.0}, {:.0}) taken into junction {jid} beside them, arms {:?}", centre.x, centre.y, arms.iter().map(|a| a.id).collect::<Vec<_>>());
+                made += 1;
+                continue;
+            }
             let Some(doc) = self.doc.as_mut() else { break };
             let reach = crate::junction::reach(doc, assets, centre, &arms) + 20.0;
             let (lo, hi) = (tile_of(centre.truncate() - DVec2::splat(reach)), tile_of(centre.truncate() + DVec2::splat(reach)));
@@ -1862,7 +1979,51 @@ impl Editor {
                 Err(e) => log::warn!("osm: road ends left loose at ({:.0}, {:.0}): {e}", centre.x, centre.y),
             }
         }
+        if folded {
+            self.rebuild_pending(assets);
+            self.pending_options.clear();
+            self.pending_arms.clear();
+        }
         made
+    }
+
+    /// One of openMapper's junction plates a plate of `arms` round `centre` would lie over:
+    /// `centre` on it, or one of their ends, within most of its reach (out to its arms' ends).
+    /// (Its tile, IDCode and the arms it holds now.)
+    fn plate_over(&self, assets: &mut Assets, content: &std::path::Path, centre: DVec3, arms: &[crate::junction::Arm]) -> Option<(TileKey, i64, Vec<crate::junction::Arm>)> {
+        let doc = self.doc.as_ref()?;
+        let mine: Vec<DVec2> = arm_ends_world(doc, arms).iter().map(|e| e.truncate()).collect();
+        let mut best: Option<(f64, TileKey, i64)> = None;
+        for (k, t) in &doc.tiles {
+            for o in t.tile.objects.iter().filter(|o| is_own_junction(&o.file)) {
+                let at = tile_origin(*k) + DVec2::new(o.pos[0], o.pos[1]);
+                let d = (at - centre.truncate()).length();
+                if d > 80.0 {
+                    continue;
+                }
+                let Some((abs, helpers)) = plate_helpers(content, assets, &o.file) else { continue };
+                let pts = selection::helper_points(doc, *k, o.id, abs, &helpers);
+                let r = pts.iter().map(|(p, _)| (p.truncate() - at).length()).fold(0.0, f64::max);
+                // (its reach, or one of the new ends inside it)
+                let inside = d < r * 0.85 || mine.iter().any(|e| (*e - at).length() < r * 0.85);
+                if r > 0.0 && inside && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, *k, o.id));
+                }
+            }
+        }
+        let (_, k, id) = best?;
+        let file = doc.object(k, id)?.file.clone();
+        let (abs, helpers) = plate_helpers(content, assets, &file)?;
+        let pts = selection::helper_points(doc, k, id, abs, &helpers);
+        let mut held: Vec<crate::junction::Arm> = Vec::new();
+        for a in selection::arms_of(doc, &pts) {
+            if let Some((ak, sid, at_end)) = selection::free_end_at(doc, a.pos.truncate()) {
+                if !held.iter().any(|x| x.id == sid && x.at_end == at_end) {
+                    held.push(crate::junction::Arm { key: ak, id: sid, at_end });
+                }
+            }
+        }
+        Some((k, id, held))
     }
 
     /// The junction plates standing in a place asked to be left empty (`osm_empty`) taken
