@@ -979,3 +979,46 @@ fn a_merge_parts_at_a_painted_gore() {
     let gored = junction_mesh_with(&arms, DVec3::ZERO, None, 8.0, 0.0, true);
     assert!(gored.tris.len() < plain.tris.len(), "no footway round the gore's corner");
 }
+
+#[test]
+fn a_way_over_a_plate_on_a_slope_follows_its_roadway() {
+    // a plate whose middle lies 2 m under its rim (a fan of planes from the middle), a way
+    // straight across it from rim to rim: drawn as one straight rise, it ran 2 m over the
+    // roadway in the middle
+    use glam::DVec3;
+    let mid = DVec3::new(0.0, 0.0, -2.0);
+    let ring: Vec<DVec3> = (0..8).map(|i| {
+        let a = i as f64 * std::f64::consts::TAU / 8.0;
+        DVec3::new(30.0 * a.cos(), 30.0 * a.sin(), 0.0)
+    }).collect();
+    let mesh = Mesh { roadway: super::roadway_tris(&ring, mid), ..Default::default() };
+    let seg = crate::roads::straight(glam::DVec2::new(-25.0, 0.0), glam::DVec2::new(25.0, 0.0)).unwrap();
+    let (z0, z1) = (mesh.roadway_z(seg.start).unwrap() + 0.1, mesh.roadway_z(seg.end()).unwrap() + 0.1);
+    let rec = PathRec { seg, z0, z1, kind: 0, width: 3.0, direction: 0, blinker: 0, light: Some(2), from: Some(0) };
+    let out = super::on_roadway(vec![rec], &mesh);
+    assert!(out.len() >= 2, "cut into pieces: {}", out.len());
+    assert_eq!((out[0].z0, out.last().unwrap().z1), (z0, z1), "its ends stay where they were");
+    assert_eq!(out.iter().filter(|p| p.light.is_some()).count(), 1, "the light on its first piece alone");
+    assert_eq!(out[0].light, Some(2));
+    let total: f64 = out.iter().map(|p| p.seg.length).sum();
+    assert!((total - 50.0).abs() < 1e-6);
+    // every metre along it within 10 cm of the roadway plus its lift
+    for p in &out {
+        for k in 0..=10 {
+            let a = p.seg.length * k as f64 / 10.0;
+            let z = p.z0 + (p.z1 - p.z0) * k as f64 / 10.0;
+            let want = mesh.roadway_z(p.seg.point(a)).unwrap() + 0.1;
+            assert!((z - want).abs() < 0.1, "{z} against {want} at {:?}", p.seg.point(a));
+        }
+    }
+    // a flat plate: left as it was
+    let flat: Vec<DVec3> = ring.iter().map(|p| DVec3::new(p.x, p.y, 0.0)).collect();
+    let mesh = Mesh { roadway: super::roadway_tris(&flat, DVec3::ZERO), ..Default::default() };
+    let rec = PathRec { seg, z0: 0.0, z1: 0.0, kind: 0, width: 3.0, direction: 0, blinker: 0, light: None, from: Some(0) };
+    assert_eq!(super::on_roadway(vec![rec], &mesh).len(), 1);
+    // an end a metre under the roadway (a turning lane's mouth inside the plate): laid on it
+    let rec = PathRec { seg, z0: -1.0, z1: 0.05, kind: 0, width: 3.0, direction: 0, blinker: 0, light: None, from: Some(0) };
+    let out = super::on_roadway(vec![rec], &mesh);
+    assert_eq!(out.len(), 1);
+    assert!((out[0].z0 - 0.0).abs() < 1e-9 && (out[0].z1 - 0.05).abs() < 1e-9, "{} {}", out[0].z0, out[0].z1);
+}

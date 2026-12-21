@@ -757,6 +757,13 @@ impl Editor {
             // (the model's own middle on the outline's)
             let at = c - roads::right(heading) * pick.3.x - roads::dir(heading) * pick.3.y;
             let k = tile_of(at);
+            // (on a slope: down to the lowest ground under its ground plan, sunk into the
+            // slope rather than standing on air on its lower side)
+            let low = self.doc.as_ref().map(|d| {
+                let g0 = d.ground(at);
+                rect(c, heading, pick.1, pick.2).iter().map(|p| d.ground(*p)).fold(g0, f64::min) - g0
+            });
+            let low = low.filter(|z| *z < -0.05).unwrap_or(0.0);
             let Some(doc) = self.doc.as_mut() else { break };
             if !doc.tiles.contains_key(&k) {
                 continue;
@@ -764,7 +771,7 @@ impl Editor {
             self.history.touch_tile(doc, k);
             let id = doc.new_id();
             let org = tile_origin(k);
-            let o = MapObject { file: pick.0.clone(), id, pos: [at.x - org.x, at.y - org.y, 0.0], rot: [heading, 0.0, 0.0], ..Default::default() };
+            let o = MapObject { file: pick.0.clone(), id, pos: [at.x - org.x, at.y - org.y, low], rot: [heading, 0.0, 0.0], ..Default::default() };
             let t = doc.tiles.get_mut(&k).unwrap();
             t.tile.objects.push(o);
             t.touch_content();
