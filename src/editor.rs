@@ -823,6 +823,8 @@ pub struct Editor {
     /// The camera's distance at the last frame (how near a click must come to a corner).
     view_distance: std::cell::Cell<f64>,
     plant_rng: crate::plants::Rng,
+    /// The roads "Buildings along the road" last lined ("Pick again" draws them anew).
+    street_fill_last: Option<Vec<(TileKey, i64)>>,
     ghost_pos: Option<(DVec3, f64)>,
     /// A bus stop placed with "both sides": the one across the road (where, heading).
     stop_twin: Option<(DVec3, f64)>,
@@ -1075,6 +1077,7 @@ impl Default for Editor {
             poly_request: None,
             view_distance: std::cell::Cell::new(100.0),
             plant_rng: crate::plants::Rng::new(0x5eed),
+            street_fill_last: None,
             ghost_pos: None,
             stop_twin: None,
             stop_both_sides: true,
@@ -2010,6 +2013,8 @@ pub mod multi_tool;
 mod ring;
 mod road_edits;
 mod walk_ends;
+pub(crate) mod street_fill;
+
 mod terrain;
 mod terrain_tools;
 mod tiles;

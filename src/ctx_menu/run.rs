@@ -206,6 +206,12 @@ pub fn run(d: &Do, t: Target, at: Option<DVec3>, r: &mut Run) {
                 }
             }
         }
+        Do::FillStreet(again) => {
+            if let Some(a) = r.assets.as_deref_mut() {
+                let clicked = if let Target::Spline(k, id) = t { Some((k, id)) } else { None };
+                ed.fill_street_selected(a, lib, clicked, *again);
+            }
+        }
         Do::BayHere => {
             if let (Some(a), Some(g)) = (r.assets.as_deref_mut(), at) {
                 ed.bay_at(a, lib, g);

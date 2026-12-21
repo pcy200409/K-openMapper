@@ -387,6 +387,7 @@ impl Server {
             "continue_spline" => said = json!(e.continue_spline()),
             "parallel_copy" => e.parallel_copy(c.f64("distance").ok_or("`distance` is needed (m, + right)")?),
             "level_under_objects" => said = json!(e.level_under_objects(&mut self.assets)),
+            "fill_street" | "fill_street_again" => said = json!(e.fill_street_selected(&mut self.assets, lib, None, name == "fill_street_again")),
             "align_to_roads" => said = json!(e.align_to_roads()),
             "turn_objects" => e.turn_objects(c.bool("random").unwrap_or(true)),
             "lean_objects" => e.lean_objects(c.bool("lean").unwrap_or(true)),

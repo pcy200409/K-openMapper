@@ -171,7 +171,7 @@ impl Default for OsmUi {
 type Downloaded = (Vec<osm::Way>, Vec<osm::Stop>, Vec<crate::osm_lines::Route>, crate::osm_green::Green, Vec<crate::osm_buildings::Building>, crate::osm_water::Water, Vec<String>);
 
 /// The models of these catalogue folders (and the folders below them) that may be buildings.
-fn pool_of(lib: &Library, dirs: &[String]) -> Vec<String> {
+pub(crate) fn pool_of<S: AsRef<str>>(lib: &Library, dirs: &[S]) -> Vec<String> {
     // (a folder chosen, or a folder below it; a name with `*` matches the top folder so named)
     let within = |dir: &str, d: &str| {
         if d.contains('*') {
@@ -179,7 +179,7 @@ fn pool_of(lib: &Library, dirs: &[String]) -> Vec<String> {
         }
         dir.eq_ignore_ascii_case(d) || (dir.len() > d.len() && dir.is_char_boundary(d.len()) && dir[..d.len()].eq_ignore_ascii_case(d) && dir[d.len()..].starts_with('\\'))
     };
-    lib.assets.iter().filter(|a| a.kind == crate::library::Kind::Object && a.category == crate::library::Category::Objects && dirs.iter().any(|d| within(&a.dir, d))).map(|a| a.rel.clone()).collect()
+    lib.assets.iter().filter(|a| a.kind == crate::library::Kind::Object && a.category == crate::library::Category::Objects && dirs.iter().any(|d| within(&a.dir, d.as_ref()))).map(|a| a.rel.clone()).collect()
 }
 
 /// The roads along the bus routes (within 15 m) and the buildings beside them (within 45 m).

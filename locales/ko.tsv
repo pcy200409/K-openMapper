@@ -6092,3 +6092,9 @@ lanes and one-way streets from OpenStreetMap	차로수·일방: OpenStreetMap
 From the node-link…	표준노드링크에서…
 South Korea's national standard node-link (its.go.kr, its zip, folder or MOCT_LINK.shp): the roads' lanes and one-way streets as it has them, OpenStreetMap's shapes and junctions kept	국가 표준노드링크(its.go.kr 의 zip·폴더·MOCT_LINK.shp): 도로 차로수와 일방통행을 노드링크대로. 도로 모양과 교차로는 OpenStreetMap 그대로
 The national standard node-link (zip or MOCT_LINK.shp)	국가 표준노드링크 (zip 또는 MOCT_LINK.shp)
+Buildings along the road	길가 건물 채우기
+Buildings along the road: pick again	길가 건물 다시 뽑기
+Both sides lined with buildings such a street has (shops on a main road, houses in a lane), the Korean packs first, clear of the roads, junctions and buildings there are	길 양쪽에 그 길에 어울리는 건물을 늘어놓습니다(큰길은 상가, 골목은 주택). 한국형 팩을 먼저 쓰고, 도로·교차로·있는 건물은 피합니다
+The last buildings along the road taken away and others put in their place	방금 채운 길가 건물을 지우고 다른 건물로 다시 놓습니다
+No room by the road, or no building models	길가에 빈자리가 없거나 건물 모델이 없습니다
+Buildings put along the road:	길가에 놓은 건물:
