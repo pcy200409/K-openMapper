@@ -31,16 +31,21 @@ fn angle_off(a: f64, b: f64) -> f64 {
 
 /// The arcs from `a` to `b` keeping whichever headings are given.
 pub fn fit(a: End, b: End) -> Option<Vec<Seg>> {
+    fit_min(a, b, roads::MIN_RADIUS)
+}
+
+/// [`fit`] with its own floor for the radius.
+fn fit_min(a: End, b: End, min: f64) -> Option<Vec<Seg>> {
     match (a.heading, b.heading) {
         (Some(ha), Some(hb)) => {
             // (one arc when it happens to arrive right, else two)
-            if let Some(s) = roads::arc_to(a.pos, ha, b.pos).filter(|s| angle_off(s.end_heading(), hb) < 0.5) {
+            if let Some(s) = roads::arc_to_min(a.pos, ha, b.pos, min).filter(|s| angle_off(s.end_heading(), hb) < 0.5) {
                 return Some(vec![s]);
             }
-            roads::biarc(a.pos, ha, b.pos, hb)
+            roads::biarc_min(a.pos, ha, b.pos, hb, min)
         }
-        (Some(ha), None) => roads::arc_to(a.pos, ha, b.pos).map(|s| vec![s]),
-        (None, Some(hb)) => roads::arc_to(b.pos, roads::norm_deg(hb + 180.0), a.pos).map(|s| vec![roads::reverse(&s)]),
+        (Some(ha), None) => roads::arc_to_min(a.pos, ha, b.pos, min).map(|s| vec![s]),
+        (None, Some(hb)) => roads::arc_to_min(b.pos, roads::norm_deg(hb + 180.0), a.pos, min).map(|s| vec![roads::reverse(&s)]),
         (None, None) => roads::straight(a.pos, b.pos).map(|s| vec![s]),
     }
 }
@@ -146,7 +151,7 @@ pub fn drag_end(doc: &Document, k: TileKey, id: i64, at_end: bool, p: DVec2, gro
     if link == 0 && locked(old.truncate()) {
         return Err(crate::i18n::tr("This end belongs to a junction: select the junction and move it, the road follows", "Этот конец принадлежит перекрёстку: выберите перекрёсток и двигайте его, дорога последует"));
     }
-    end_to(doc, k, id, at_end, p, None, ground(p) + (old.z - ground(old.truncate())), locked)
+    end_to(doc, k, id, at_end, p, None, ground(p) + (old.z - ground(old.truncate())), locked, false)
 }
 
 /// Drag a spline's end to `p` and have it arrive there heading `arrive` (the way along the road
@@ -161,14 +166,14 @@ pub fn drag_end_aligned(doc: &Document, k: TileKey, id: i64, at_end: bool, p: DV
 /// Drag a spline's end onto `q` (place and height) and have it arrive heading `arrive`: onto
 /// the free end of a spline of its own kind, in line with it, the two to be linked.
 pub fn drag_end_onto(doc: &Document, k: TileKey, id: i64, at_end: bool, q: DVec3, arrive: f64, locked: &dyn Fn(DVec2) -> bool) -> Result<Plan, &'static str> {
-    end_to(doc, k, id, at_end, q.truncate(), Some(arrive), q.z, locked)
+    end_to(doc, k, id, at_end, q.truncate(), Some(arrive), q.z, locked, true)
 }
 
 /// Drag a spline's end to `p` and put it at the height `zp`: the place and height a face of an
 /// object was met at under the cursor (a bridge's deck, a platform, a ramp), rather than the
 /// ground's height plus the height the end kept above it.
 pub fn drag_end_at(doc: &Document, k: TileKey, id: i64, at_end: bool, p: DVec2, zp: f64, locked: &dyn Fn(DVec2) -> bool) -> Result<Plan, &'static str> {
-    end_to(doc, k, id, at_end, p, None, zp, locked)
+    end_to(doc, k, id, at_end, p, None, zp, locked, false)
 }
 
 /// The splines linked on after `id`, in order, not including it. A piece joined end to end
@@ -240,7 +245,7 @@ pub fn carry_end(doc: &Document, k: TileKey, id: i64, at_end: bool, p: DVec2, ar
     let e = ends_of(s, k);
     let old = if at_end { e.b } else { e.a };
     // (the height above the ground is not kept: the junction's plate sets it)
-    end_to(doc, k, id, at_end, p, Some(arrive), old.z + dz, locked).or_else(|e| through_neighbour(doc, k, id, at_end, p, arrive, old.z + dz).ok_or(e))
+    end_to(doc, k, id, at_end, p, Some(arrive), old.z + dz, locked, false).or_else(|e| through_neighbour(doc, k, id, at_end, p, arrive, old.z + dz).ok_or(e))
 }
 
 /// A road too short to bend to where its end must go: it and the road before it are
@@ -289,14 +294,19 @@ fn cut(segs: &[Seg], at: f64) -> (Vec<Seg>, Vec<Seg>) {
 }
 
 /// The end moved to `p` at height `zp` (arriving with heading `arrive`, when given).
-fn end_to(doc: &Document, k: TileKey, id: i64, at_end: bool, p: DVec2, arrive: Option<f64>, zp: f64, locked: &dyn Fn(DVec2) -> bool) -> Result<Plan, &'static str> {
+/// `tight`: dragged onto an end by hand, as tight a corner as that takes ([`roads::MIN_RADIUS_TIGHT`]);
+/// else a bend too sharp is refused (a junction carrying its arm spreads it over the road before).
+fn end_to(doc: &Document, k: TileKey, id: i64, at_end: bool, p: DVec2, arrive: Option<f64>, zp: f64, locked: &dyn Fn(DVec2) -> bool, tight: bool) -> Result<Plan, &'static str> {
     let s = doc.spline(k, id).ok_or("gone")?;
     let e = ends_of(s, k);
     // the stretch runs from the end that stays to the one dragged
     let (f, hf, gf, old) = if at_end { (e.a, e.ha, e.ga, e.b) } else { (e.b, roads::norm_deg(e.hb + 180.0), -e.gb, e.a) };
     let link = if at_end { s.next_id } else { s.prev_id };
     let too_sharp = crate::i18n::tr("That bend is too sharp", "Слишком крутой поворот");
-    let segs = fit(End { pos: f.truncate(), heading: Some(hf) }, End { pos: p, heading: arrive }).ok_or(too_sharp)?;
+    // (dragged onto an end that sets the way it arrives: as tight a corner as that takes, as
+    // the old editor joins them)
+    let (from, to) = (End { pos: f.truncate(), heading: Some(hf) }, End { pos: p, heading: arrive });
+    let segs = fit(from, to).or_else(|| tight.then(|| fit_min(from, to, roads::MIN_RADIUS_TIGHT)).flatten()).ok_or(too_sharp)?;
     let hp = segs.last().unwrap().end_heading();
     let gp = (zp - f.z) / roads::total_length(&segs).max(0.1) * 100.0;
     let mine = Piece { key: k, id, segs, z0: f.z, z1: zp, g0: Some(gf), g1: Some(gp) };

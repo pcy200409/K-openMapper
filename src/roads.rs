@@ -125,7 +125,17 @@ pub const MIN_RADIUS: f64 = 6.0;
 /// road laid by itself has it: no tighter than [`MIN_RADIUS`] and no loop back past a half turn,
 /// which is not what anyone means - a reshape then spreads the bend over the road before it.
 pub fn arc_to(p: DVec2, h: f64, q: DVec2) -> Option<Seg> {
-    arc_to_any(p, h, q).filter(|s| s.radius == 0.0 || (s.radius.abs() >= MIN_RADIUS && s.length / s.radius.abs() <= std::f64::consts::PI * 1.01))
+    arc_to_min(p, h, q, MIN_RADIUS)
+}
+
+/// The tightest a road may bend where it is drawn on from an end, to a point no gentler bend
+/// reaches, or onto another end (m): as tight as the game follows and the old editor drew, a
+/// sharp corner of a lane or a car park's way in.
+pub const MIN_RADIUS_TIGHT: f64 = 0.5;
+
+/// [`arc_to`] with its own floor for the radius.
+pub fn arc_to_min(p: DVec2, h: f64, q: DVec2, min: f64) -> Option<Seg> {
+    arc_to_any(p, h, q).filter(|s| s.radius == 0.0 || (s.radius.abs() >= min && s.length / s.radius.abs() <= std::f64::consts::PI * 1.01))
 }
 
 /// The arc that leaves `p` heading `h` and ends at `q`, however tight and however far round:
@@ -161,6 +171,11 @@ pub fn straight(p: DVec2, q: DVec2) -> Option<Seg> {
 /// Two arcs from `p` (heading `hp`) to `q` arriving with heading `hq`, meeting tangentially
 /// halfway (the equal-distance biarc).
 pub fn biarc(p: DVec2, hp: f64, q: DVec2, hq: f64) -> Option<Vec<Seg>> {
+    biarc_min(p, hp, q, hq, MIN_RADIUS)
+}
+
+/// [`biarc`] with its own floor for the arcs' radius.
+pub fn biarc_min(p: DVec2, hp: f64, q: DVec2, hq: f64, min: f64) -> Option<Vec<Seg>> {
     let t1 = dir(hp);
     let t2 = dir(hq);
     let v = q - p;
@@ -184,8 +199,8 @@ pub fn biarc(p: DVec2, hp: f64, q: DVec2, hq: f64) -> Option<Vec<Seg>> {
         return None;
     }
     let joint = (p + t1 * d + q - t2 * d) * 0.5;
-    let a = arc_to(p, hp, joint)?;
-    let b = arc_to(joint, a.end_heading(), q)?;
+    let a = arc_to_min(p, hp, joint, min)?;
+    let b = arc_to_min(joint, a.end_heading(), q, min)?;
     // the second arc must arrive along hq
     let miss = (norm_deg(b.end_heading() - hq + 180.0) - 180.0).abs();
     if miss > 2.0 {
@@ -210,26 +225,33 @@ pub struct Anchor {
     pub mirror: Option<bool>,
 }
 
-/// The road the user is drawing, from its start to the cursor.
+/// The road the user is drawing, from its start to the cursor. A bend no gentler than
+/// [`MIN_RADIUS`] is drawn where one is to be had; where none is (an end close beside, a sharp
+/// corner onto another road's end), one as tight as [`MIN_RADIUS_TIGHT`], as the old editor
+/// draws it, rather than nothing.
 pub fn plan(start: &Anchor, start_fixed: bool, end: DVec2, end_anchor: Option<&Anchor>) -> Option<Vec<Seg>> {
+    [MIN_RADIUS, MIN_RADIUS_TIGHT].into_iter().find_map(|min| plan_min(start, start_fixed, end, end_anchor, min))
+}
+
+fn plan_min(start: &Anchor, start_fixed: bool, end: DVec2, end_anchor: Option<&Anchor>, min: f64) -> Option<Vec<Seg>> {
     let p = start.pos.truncate();
     match (start_fixed, end_anchor) {
         (true, Some(e)) => {
             let hq = norm_deg(e.heading + 180.0);
             // (a curve that turns most of the way round to meet the end is a loop, not a
             // road: the end is reached some other way or not at all)
-            biarc(p, start.heading, e.pos.truncate(), hq)
+            biarc_min(p, start.heading, e.pos.truncate(), hq, min)
                 .filter(|segs| segs.iter().map(|s| if s.radius == 0.0 { 0.0 } else { (s.length / s.radius).abs() }).sum::<f64>() < MAX_TURN)
                 .or_else(|| {
                     // (one arc only where it arrives about along the end's own line)
-                    let arc = arc_to(p, start.heading, e.pos.truncate())?;
+                    let arc = arc_to_min(p, start.heading, e.pos.truncate(), min)?;
                     ((norm_deg(arc.end_heading() - hq + 180.0) - 180.0).abs() < 30.0).then(|| vec![arc])
                 })
         }
-        (true, None) => arc_to(p, start.heading, end).map(|s| vec![s]),
+        (true, None) => arc_to_min(p, start.heading, end, min).map(|s| vec![s]),
         (false, Some(e)) => {
             // drawn backwards from the end it meets, then turned round
-            let back = arc_to(e.pos.truncate(), e.heading, p)?;
+            let back = arc_to_min(e.pos.truncate(), e.heading, p, min)?;
             Some(vec![reverse(&back)])
         }
         (false, None) => straight(p, end).map(|s| vec![s]),
@@ -283,6 +305,33 @@ pub const HELPER_REACH: f64 = 200.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A road drawn on from an end to a point close beside it, or onto another road's end at
+    /// a sharp corner, bends as tight as that takes (as the old editor draws it) where no
+    /// gentle bend reaches; where a gentle one does, that one.
+    #[test]
+    fn a_sharp_corner_onto_an_end_is_drawn_tight() {
+        let from = Anchor { pos: DVec3::ZERO, heading: 0.0, ..Default::default() };
+        // (onto the start of a road running east from (4, 4): a quarter turn of radius 4)
+        let onto = Anchor { pos: DVec3::new(4.0, 4.0, 0.0), heading: 270.0, ..Default::default() };
+        assert!(biarc(DVec2::ZERO, 0.0, DVec2::new(4.0, 4.0), 90.0).is_none(), "no gentle bend reaches it");
+        let segs = plan(&from, true, DVec2::new(4.0, 4.0), Some(&onto)).expect("drawn tight");
+        let last = segs.last().unwrap();
+        assert!((last.end() - DVec2::new(4.0, 4.0)).length() < 0.01, "{:?}", last.end());
+        assert!((norm_deg(last.end_heading() - 90.0 + 180.0) - 180.0).abs() < 1.0, "arrives along it: {}", last.end_heading());
+        assert!(segs.iter().all(|s| s.radius == 0.0 || s.radius.abs() >= MIN_RADIUS_TIGHT - 1e-9));
+        // (on from the end to a point 3 m ahead, 3 m aside: radius 3)
+        let segs = plan(&from, true, DVec2::new(3.0, 3.0), None).expect("drawn tight");
+        assert!((segs[0].radius.abs() - 3.0).abs() < 0.01, "{}", segs[0].radius);
+        // (as tight as a metre: 1 m ahead, 1 m aside)
+        let segs = plan(&from, true, DVec2::new(1.0, 1.0), None).expect("drawn a metre round");
+        assert!((segs[0].radius.abs() - 1.0).abs() < 0.01, "{}", segs[0].radius);
+        // (a point far enough for a gentle bend: that one, no tighter)
+        let segs = plan(&from, true, DVec2::new(20.0, 30.0), None).unwrap();
+        assert!(segs[0].radius.abs() >= MIN_RADIUS);
+        // (tighter than the floor: none)
+        assert!(plan(&from, true, DVec2::new(0.6, 0.6), None).is_none_or(|s| s[0].radius.abs() >= MIN_RADIUS_TIGHT));
+    }
 
     #[test]
     fn a_left_corner_mitres_at_one_and_minus_one() {
