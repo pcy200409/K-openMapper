@@ -1143,6 +1143,14 @@ impl Editor {
             Some(Ok(plan)) => {
                 self.history.begin(tr("Reshape road", "Изменение формы дороги"));
                 self.apply_plan(&plan);
+                if let Some((_, other, q, _)) = self.reshape_join.take() {
+                    let doc = self.doc.as_mut().unwrap();
+                    // (the road may have been cut into pieces on the way: the piece whose free
+                    // end is now there is the one linked)
+                    if let Some((mine, mine_end)) = free_end_beside(doc, q, other.1) {
+                        link_ends(doc, &mut self.history, mine, mine_end, other);
+                    }
+                }
                 if let Some((jid, centre, r)) = self.reshape_plate.take() {
                     let doc = self.doc.as_mut().unwrap();
                     if let Some(end) = selection::free_end_at(doc, centre.truncate()) {

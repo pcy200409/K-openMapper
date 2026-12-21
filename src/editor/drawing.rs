@@ -450,7 +450,10 @@ impl Editor {
                         let pieces = roads::split(segs, 50.0);
                         let total = roads::total_length(&pieces).max(0.1);
                         let _ = total;
-                        let profile = self.road_heights(assets, doc, &pieces, *z0, *z1);
+                        let mut profile = self.road_heights(assets, doc, &pieces, *z0, *z1);
+                        if self.auto_terrain && !self.keep_height {
+                            carry_grades(doc, &mut profile, self.road_start.as_ref().and_then(|s| s.0.spline), self.road_plan.as_ref().and_then(|p| p.3.as_ref()).and_then(|a| a.spline));
+                        }
                         for (i, p) in pieces.iter().enumerate() {
                             let mut s = piece_spline(rel, p, &profile, i, DVec2::ZERO);
                             // (the guide is the road's own height, surface included, not the ground under it)

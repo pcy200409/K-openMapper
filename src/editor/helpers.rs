@@ -1130,3 +1130,136 @@ pub(super) fn path_ends_at(doc: &Document, assets: &mut Assets, held: &Origin, p
         Sel::Attached(..) => None,
     }
 }
+
+/// Link spline `id`'s end (`mine_end`, else its start) and the end `other` (tile, IDCode, its
+/// end or its start) to each other, both where they are now and still free (a one-sided link
+/// would point at nothing). Whether they were linked.
+pub(super) fn link_ends(doc: &mut Document, hist: &mut crate::history::History, id: i64, mine_end: bool, other: (TileKey, i64, bool)) -> bool {
+    let Some((k, me)) = doc.find_spline(id) else { return false };
+    let (ok, o) = (other.0, other.1);
+    let Some(them) = doc.spline(ok, o) else { return false };
+    let free = |s: &MapSpline, at_end: bool| if at_end { s.next_id == 0 } else { s.prev_id == 0 };
+    if !free(me, mine_end) || !free(them, other.2) {
+        return false;
+    }
+    selection::touch_spline(hist, doc, k, id);
+    selection::touch_spline(hist, doc, ok, o);
+    for (tk, sid, at_end, to) in [(k, id, mine_end, o), (ok, o, other.2, id)] {
+        if let Some(t) = doc.tiles.get_mut(&tk) {
+            if let Some(s) = t.tile.splines.iter_mut().find(|s| s.id == sid && !s.deleted) {
+                if at_end { s.next_id = to } else { s.prev_id = to };
+            }
+            t.touch_content();
+        }
+    }
+    true
+}
+
+/// The free end of a spline (not `not`) within 10 cm of `q`: its IDCode, and whether it is its end.
+pub(super) fn free_end_beside(doc: &Document, q: DVec3, not: i64) -> Option<(i64, bool)> {
+    let mut best: Option<(f64, i64, bool)> = None;
+    for (tk, t) in &doc.tiles {
+        let org = tile_origin(*tk);
+        for s in t.tile.splines.iter().filter(|s| !s.deleted && s.id != not) {
+            let start = DVec2::new(org.x + s.pos[0], org.y + s.pos[1]);
+            if !roads::can_reach(start, s.length, q.truncate(), 0.1) {
+                continue;
+            }
+            let c = omsi_geometry::SplineCurve::from_map(s, org);
+            for (free, at_end, p) in [(s.prev_id == 0, false, c.point_at(0.0)), (s.next_id == 0, true, c.end_point())] {
+                let d = (p.truncate() - q.truncate()).length();
+                if free && d < 0.1 && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, s.id, at_end));
+                }
+            }
+        }
+    }
+    best.map(|b| (b.1, b.2))
+}
+
+/// The grade (%) a road goes on at from the end of spline `at` (tile, IDCode, its end or its
+/// start), along the way away from it.
+fn grade_on_from(doc: &Document, at: (TileKey, i64, bool)) -> Option<f64> {
+    let s = doc.spline(at.0, at.1)?;
+    let c = omsi_geometry::SplineCurve::from_map(s, tile_origin(at.0));
+    Some(if at.2 { c.slope_at(s.length) * 100.0 } else { -c.slope_at(0.0) * 100.0 })
+}
+
+/// A road's heights at its joints (`profile`: height, grade %) made to go on at the grade of
+/// the road it starts from (`start`) and arrive at that of the road it runs into (`end`): one
+/// even slope through the joint, not a crease where the click was.
+pub(super) fn carry_grades(doc: &Document, profile: &mut [(f64, f64)], start: Option<(TileKey, i64, bool)>, end: Option<(TileKey, i64, bool)>) {
+    if profile.len() < 2 {
+        return;
+    }
+    if let Some(g) = start.and_then(|a| grade_on_from(doc, a)) {
+        profile[0].1 = g;
+    }
+    if let Some(g) = end.and_then(|a| grade_on_from(doc, a)) {
+        let last = profile.len() - 1;
+        // (arriving: the other way round from going on from it)
+        profile[last].1 = -g;
+    }
+}
+
+/// [`conform_ground`] for a road just laid, leaving alone the ground nearer the roads it goes
+/// on from or into than to it: brought to its own ends' height, the ground under the last
+/// metres of the road before was taken down below it, and that one floated.
+pub(super) fn conform_ground_beside(doc: &mut Document, curves: &[omsi_geometry::SplineCurve], half: f64) {
+    let mine: Vec<DVec3> = curves.iter().flat_map(|c| [c.point_at(0.0), c.end_point()]).collect();
+    let near_end = |q: DVec3| mine.iter().any(|m| (m.truncate() - q.truncate()).length() < 0.5);
+    let is_mine = |c: &omsi_geometry::SplineCurve| curves.iter().any(|n| (n.point_at(0.0) - c.point_at(0.0)).length() < 0.01 && (n.end_point() - c.end_point()).length() < 0.01);
+    // (the roads joined on at its ends, every metre)
+    let mut others: Vec<DVec2> = Vec::new();
+    for (k, t) in &doc.tiles {
+        let org = tile_origin(*k);
+        for s in t.tile.splines.iter().filter(|s| !s.deleted) {
+            let c = omsi_geometry::SplineCurve::from_map(s, org);
+            if is_mine(&c) || !(near_end(c.point_at(0.0)) || near_end(c.end_point())) {
+                continue;
+            }
+            let steps = s.length.ceil().max(1.0) as usize;
+            others.extend((0..=steps).map(|i| c.point_at(s.length * i as f64 / steps as f64).truncate()));
+        }
+    }
+    if others.is_empty() {
+        conform_ground(doc, curves, half);
+        return;
+    }
+    let pts: Vec<DVec2> = curves.iter().flat_map(|c| {
+        let steps = (c.length / 1.0).ceil().max(2.0) as usize;
+        (0..=steps).map(move |i| c.point_at(c.length * i as f64 / steps as f64).truncate())
+    }).collect();
+    // (the samples the others are nearer kept as they are, put back after)
+    let cell = tile_size() / (TERRAIN_SAMPLES - 1) as f64;
+    let n = (TERRAIN_SAMPLES - 1) as i64;
+    let reach = half + 0.5 + 8.0 + cell * 1.5;
+    let (mut lo, mut hi) = (DVec2::splat(f64::MAX), DVec2::splat(f64::MIN));
+    for q in &pts {
+        lo = lo.min(*q);
+        hi = hi.max(*q);
+    }
+    lo -= DVec2::splat(reach);
+    hi += DVec2::splat(reach);
+    let mut kept = Vec::new();
+    for gy in (lo.y / cell).floor() as i64..=(hi.y / cell).ceil() as i64 {
+        for gx in (lo.x / cell).floor() as i64..=(hi.x / cell).ceil() as i64 {
+            let q = DVec2::new(gx as f64 * cell, gy as f64 * cell);
+            let d = pts.iter().map(|a| (*a - q).length()).fold(f64::MAX, f64::min);
+            if d > reach {
+                continue;
+            }
+            let o = others.iter().map(|a| (*a - q).length()).fold(f64::MAX, f64::min);
+            if o < d {
+                if let Some(h) = world_sample(doc, gx, gy, n) {
+                    kept.push((gx, gy, h));
+                }
+            }
+        }
+    }
+    conform_ground(doc, curves, half);
+    let mut dummy = History::default();
+    for (gx, gy, h) in kept {
+        set_world_sample(doc, &mut dummy, gx, gy, n, h);
+    }
+}

@@ -201,6 +201,48 @@ impl Editor {
         end.map(|m| (m.1, Some(m.2)))
     }
 
+    /// The free end of a spline of the same type as spline `id` near `p`, for its end
+    /// (`at_end`, else its start) dragged there to join it: (that end: tile, IDCode, whether it
+    /// is its end; where it is; the way the dragged end arrives there, in line with it). Only
+    /// when the dragged end is free itself, ends join (the option on, Ctrl not held), and the
+    /// two run the same way round: an end met by a start with the same mirror, an end met by
+    /// an end with the other (a profile the same both sides of its line: either).
+    pub(super) fn join_end_near(&self, assets: &mut Assets, k: TileKey, id: i64, at_end: bool, p: DVec2) -> Option<((TileKey, i64, bool), DVec3, f64)> {
+        if !self.snap_roads || self.ctrl_held {
+            return None;
+        }
+        let doc = self.doc.as_ref()?;
+        let me = doc.spline(k, id)?;
+        if (at_end && me.next_id != 0) || (!at_end && me.prev_id != 0) {
+            return None;
+        }
+        let m = assets.spline(&me.file)?;
+        let even = crate::end_snap::profile_middle(&m, false).abs() < 0.1;
+        let within = (m.half_width as f64).clamp(1.5, 4.0);
+        let mut best: Option<(f64, (TileKey, i64, bool), DVec3, f64)> = None;
+        for (tk, t) in &doc.tiles {
+            let org = tile_origin(*tk);
+            for s in t.tile.splines.iter().filter(|s| !s.deleted && s.id != id && s.file.eq_ignore_ascii_case(&me.file)) {
+                let start = DVec2::new(org.x + s.pos[0], org.y + s.pos[1]);
+                if !roads::can_reach(start, s.length, p, within) {
+                    continue;
+                }
+                let c = omsi_geometry::SplineCurve::from_map(s, org);
+                // (each free end, and the way along it towards that end)
+                for (free, its_end, q, toward) in [(s.prev_id == 0, false, c.point_at(0.0), roads::norm_deg(s.heading + 180.0)), (s.next_id == 0, true, c.end_point(), roads::norm_deg(c.heading_at(s.length)))] {
+                    if !free || (!even && (s.mirror != me.mirror) != (its_end == at_end)) {
+                        continue;
+                    }
+                    let d = (q.truncate() - p).length();
+                    if d < within && best.as_ref().is_none_or(|b| d < b.0) {
+                        best = Some((d, (*tk, s.id, its_end), q, roads::norm_deg(toward + 180.0)));
+                    }
+                }
+            }
+        }
+        best.map(|b| (b.1, b.2, b.3))
+    }
+
     /// A road's end (either) lies within a metre of `p`.
     pub(super) fn spline_end_at(&self, assets: &mut Assets, p: DVec2) -> bool {
         let Some(doc) = self.doc.as_ref() else { return false };
@@ -744,7 +786,13 @@ impl Editor {
             Some(p) if p.len() == pieces.len() + 1 => p,
             _ => {
                 let doc = self.doc.as_ref()?;
-                self.road_heights(assets, doc, &pieces, z0, z1)
+                let mut p = self.road_heights(assets, doc, &pieces, z0, z1);
+                // (following the ground, a road drawn on from another goes on at its grade:
+                // no crease where the click was)
+                if self.auto_terrain && !self.keep_height {
+                    carry_grades(doc, &mut p, start.spline, end.as_ref().and_then(|e| e.spline));
+                }
+                p
             }
         };
         // (on a left-hand map a road whose lanes keep right is laid mirrored, which turns its
@@ -850,7 +898,7 @@ impl Editor {
         }
         // (a road laid on a surface keeps that surface: the ground under it is not raised up to it)
         if !designed && self.follow_ground && self.auto_terrain && !self.keep_height && !self.snap_surface && !(self.tool == Tool::Logic) {
-            conform_ground(doc, &curves, half);
+            conform_ground_beside(doc, &curves, half);
         }
         // (the step stays open: the caller may cut the road it joined, in the same step)
         Some(made)
