@@ -587,7 +587,9 @@ pub struct Editor {
     /// A spline's end being dragged onto the free end of one of its own kind: (the dragged
     /// end is its end, not its start; the other's tile, IDCode and end; where that end is; the
     /// way the dragged end arrives there). Linked to it when let go.
-    reshape_join: Option<(bool, (TileKey, i64, bool), DVec3, f64)>,
+    reshape_join: Option<(bool, Option<(TileKey, i64, bool)>, DVec3, f64)>,
+    /// The footway ends round junction plates, measured once a plate (`walk_ends`).
+    walk_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<walk_ends::WalkEnd>>>,
     /// The options of junctions shown in the properties (read from their files).
     pub junction_options: std::collections::HashMap<i64, crate::junction::Options>,
     /// The lanes of the junction whose lane connector the properties show.
@@ -957,6 +959,7 @@ impl Default for Editor {
             switch_catalogue: Vec::new(),
             reshape_plate: None,
             reshape_join: None,
+            walk_cache: Default::default(),
             junction_options: Default::default(),
             lane_links: Default::default(),
             session_first_id: i64::MAX,
@@ -2006,6 +2009,7 @@ pub mod preset_tool;
 pub mod multi_tool;
 mod ring;
 mod road_edits;
+mod walk_ends;
 mod terrain;
 mod terrain_tools;
 mod tiles;

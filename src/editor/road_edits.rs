@@ -193,7 +193,7 @@ impl Editor {
                     let (seen, pos) = crate::end_snap::catch(q, along, heading, end_mid, new_mid, starting, false);
                     let d = (seen.truncate() - p).length();
                     if d < within && end.as_ref().map(|b| d < b.0).unwrap_or(true) {
-                        end = Some((d, Anchor { pos, heading, spline: None, mid: None }, s.file.clone()));
+                        end = Some((d, Anchor { pos, heading, spline: None, mid: None, mirror: None }, s.file.clone()));
                     }
                 }
             }
@@ -243,6 +243,30 @@ impl Editor {
         best.map(|b| (b.1, b.2, b.3))
     }
 
+    /// The footway end the type being drawn is laid on near `p` ([`Editor::snap_walk_end`]),
+    /// with the option on and Ctrl not held.
+    pub(super) fn walk_snap(&self, assets: &mut Assets, p: DVec2) -> Option<(f64, Anchor)> {
+        if self.drawing_paths() || !self.snap_roads || self.ctrl_held {
+            return None;
+        }
+        let rel = self.road_type.clone()?;
+        // (going on from a footway end already, the end it runs to keeps the mirror chosen there)
+        let mirror = self.road_start.as_ref().and_then(|s| s.0.mirror);
+        self.snap_walk_end(assets, &rel, p, 5.0, self.road_start.is_none(), mirror)
+    }
+
+    /// For spline `id`'s end (`at_end`, else its start) dragged near `p`: the footway end it
+    /// is laid on, as (where that end goes, the way it arrives there).
+    pub(super) fn walk_end_for(&self, assets: &mut Assets, k: TileKey, id: i64, at_end: bool, p: DVec2) -> Option<(DVec3, f64)> {
+        if !self.snap_roads || self.ctrl_held {
+            return None;
+        }
+        let s = self.doc.as_ref()?.spline(k, id)?;
+        let (file, mirror) = (s.file.clone(), s.mirror);
+        let (_, a) = self.snap_walk_end(assets, &file, p, 4.0, !at_end, Some(mirror))?;
+        Some((a.pos, roads::norm_deg(a.heading + 180.0)))
+    }
+
     /// A road's end (either) lies within a metre of `p`.
     pub(super) fn spline_end_at(&self, assets: &mut Assets, p: DVec2) -> bool {
         let Some(doc) = self.doc.as_ref() else { return false };
@@ -270,7 +294,9 @@ impl Editor {
         if !self.snap_roads || self.ctrl_held {
             return false;
         }
-        self.drawing_paths() || self.road_type.as_deref().and_then(|r| assets.spline(r)).map(|m| m.joinable()).unwrap_or(true)
+        // (a footway is never joined into a road or a junction, even one drawn wide across its
+        // line, as the Korean packs' are: it goes on from footway ends instead, `walk_ends`)
+        self.drawing_paths() || self.road_type.as_deref().and_then(|r| assets.spline(r)).map(|m| m.joinable() && !walk_ends::is_footway(&m)).unwrap_or(true)
     }
 
     /// The type being drawn is a track (rails meet in switches, not junctions).
@@ -461,6 +487,12 @@ impl Editor {
             self.snap_end_point(assets, c.truncate(), 5.0)
         } else {
             None
+        };
+        // (a footway drawn to the end of another that is no spline's end - round a plate's
+        // corner, or a road's footway - is laid on it: `walk_ends`. The nearer one wins.)
+        let found = match (self.walk_snap(assets, c.truncate()), found) {
+            (Some((d, a)), f) if f.as_ref().is_none_or(|f| (f.0.pos.truncate() - c.truncate()).length() > d) => Some((a, None)),
+            (_, f) => f,
         };
         self.road_snap_file = found.as_ref().and_then(|f| f.1.clone());
         let snap = found.map(|f| f.0);
@@ -800,7 +832,7 @@ impl Editor {
         let keeps_left_map = self.doc.as_ref().map(|d| d.global.left_hand_traffic).unwrap_or(false);
         let mirror = {
             let from_start = start.spline.and_then(|(k, id, _)| self.doc.as_ref()?.spline(k, id)).filter(|s| s.file.eq_ignore_ascii_case(rel)).map(|s| s.mirror);
-            from_start.unwrap_or_else(|| keeps_left_map && assets.spline(rel).map(|m| keeps_right(&m) && symmetric(&m)).unwrap_or(false))
+            from_start.or(start.mirror).or(end.as_ref().and_then(|e| e.mirror)).unwrap_or_else(|| keeps_left_map && assets.spline(rel).map(|m| keeps_right(&m) && symmetric(&m)).unwrap_or(false))
         };
         let doc = self.doc.as_mut()?;
         let mut made: Vec<(TileKey, i64)> = Vec::new();

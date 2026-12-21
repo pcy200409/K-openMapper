@@ -5785,3 +5785,109 @@ fn a_road_drawn_on_over_a_valley_goes_on_at_the_grade_and_keeps_the_ground_befor
     let ground = doc.ground(before.truncate());
     assert!((before.z - ground) < 0.4, "the road before floats over the ground: road {} ground {ground}", before.z);
 }
+
+/// A road's free end carrying a footway in its profile is a footway end on either side, as
+/// wide as that footway and at its height; a footway type drawn there is laid on it with its
+/// own kerb on the kerb (mirrored when its kerb is on the other side), and a footway drawn
+/// wide across its line is not joined into roads as one.
+#[test]
+fn a_footway_is_laid_on_the_footway_at_a_roads_end() {
+    let pt = |x: f32, z: f32| omsi_scenery::SplineProfilePoint { x, z, ..Default::default() };
+    let model = |pts: Vec<omsi_scenery::SplineProfilePoint>, half: f32, car: bool| crate::assets::SplineModel {
+        def: omsi_scenery::Spline {
+            profiles: vec![omsi_scenery::SplineProfile { texture: 0, points: pts }],
+            paths: if car { vec![Default::default()] } else { Vec::new() },
+            ..Default::default()
+        },
+        materials: Vec::new(),
+        half_width: half,
+    };
+    // (a road 7 m wide between kerbs, a 3 m footway 0.15 up beyond each)
+    let road = model(vec![pt(-6.5, 0.15), pt(-3.5, 0.15), pt(-3.5, 0.0), pt(3.5, 0.0), pt(3.5, 0.15), pt(6.5, 0.15)], 6.5, true);
+    // (a footway 3 m wide drawn across its line, its kerb face on its left, as the Korean packs')
+    let foot = model(vec![pt(-1.5, 0.1), pt(-1.5, 0.25), pt(1.5, 0.25)], 1.5, false);
+    assert!(super::walk_ends::is_footway(&foot) && !super::walk_ends::is_footway(&road));
+    let mut doc = flat_map(1);
+    // (the road runs north from (100, 100), its free end at (100, 140))
+    add_spline(&mut doc, (0, 0), 1, 100.0, 100.0, 0.0, 40.0, 0, 0);
+    let mut ed = Editor::default();
+    ed.open(doc);
+    ed.set_tool(Tool::Roads);
+    let mut assets = Assets::new(std::env::temp_dir().join("openmapper-no-omsi"), std::env::temp_dir().join("openmapper-no-content"));
+    assets.splines.insert("splines\\road.sli".into(), crate::assets::Slot::Ready(std::sync::Arc::new(road)));
+    assets.splines.insert("splines\\foot.sli".into(), crate::assets::Slot::Ready(std::sync::Arc::new(foot)));
+    let ends = ed.walk_ends_near(&mut assets, DVec2::new(100.0, 140.0), 10.0);
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    for w in &ends {
+        assert!((w.out - 0.0).abs() < 1e-6, "out to the north: {}", w.out);
+        let width = (w.outer - w.inner).length();
+        assert!((width - 3.0).abs() < 0.15, "3 m wide: {width}");
+        assert!((w.inner.x - 100.0).abs() - 3.5 < 0.15, "its kerb on the road's: {:?}", w.inner);
+        assert!((w.inner.z - 0.15).abs() < 1e-6);
+    }
+    // (drawn on north from the east footway: laid on it, its kerb on the road's)
+    ed.road_type = Some("Splines\\foot.sli".into());
+    ed.snap_roads = true;
+    assert!(!ed.joins(&mut assets), "a footway is not joined as a road");
+    let (_, a) = ed.snap_walk_end(&mut assets, "Splines\\foot.sli", DVec2::new(105.0, 140.5), 5.0, true, None).expect("the footway end was not caught");
+    // (running north, the road lies to its left, where its own kerb is: not mirrored, its walk
+    // from -1.5 to 1.5 from 103.5 to 106.5, its top at the footway's)
+    assert_eq!(a.mirror, Some(false));
+    assert!((a.pos - DVec3::new(105.0, 140.0, -0.1)).length() < 0.11, "{:?}", a.pos);
+    // (and on the west side: the road to its right, so mirrored)
+    let (_, a) = ed.snap_walk_end(&mut assets, "Splines\\foot.sli", DVec2::new(95.0, 140.5), 5.0, true, None).expect("the west end was not caught");
+    assert_eq!(a.mirror, Some(true));
+    assert!((a.pos.truncate() - DVec2::new(95.0, 140.0)).length() < 0.11, "{:?}", a.pos);
+    // (Ctrl held: nothing caught)
+    ed.ctrl_held = true;
+    assert!(ed.walk_snap(&mut assets, DVec2::new(105.0, 140.5)).is_none());
+}
+
+/// A footway's end handle dragged near the footway at a road's free end is laid on it, as
+/// one drawn there is.
+#[test]
+fn a_footway_end_dragged_to_a_roads_footway_is_laid_on_it() {
+    let pt = |x: f32, z: f32| omsi_scenery::SplineProfilePoint { x, z, ..Default::default() };
+    let model = |pts: Vec<omsi_scenery::SplineProfilePoint>, half: f32, car: bool| crate::assets::SplineModel {
+        def: omsi_scenery::Spline {
+            profiles: vec![omsi_scenery::SplineProfile { texture: 0, points: pts }],
+            paths: if car { vec![Default::default()] } else { Vec::new() },
+            ..Default::default()
+        },
+        materials: Vec::new(),
+        half_width: half,
+    };
+    let road = std::sync::Arc::new(model(vec![pt(-6.5, 0.15), pt(-3.5, 0.15), pt(-3.5, 0.0), pt(3.5, 0.0), pt(3.5, 0.15), pt(6.5, 0.15)], 6.5, true));
+    let foot = std::sync::Arc::new(model(vec![pt(-1.5, 0.1), pt(-1.5, 0.25), pt(1.5, 0.25)], 1.5, false));
+    let run = |ctrl: bool| -> DVec3 {
+        let mut doc = flat_map(1);
+        // (the road north from (100, 100) to (100, 140); a footway from (106, 150) on north)
+        add_spline(&mut doc, (0, 0), 1, 100.0, 100.0, 0.0, 40.0, 0, 0);
+        add_spline(&mut doc, (0, 0), 2, 106.0, 150.0, 0.0, 20.0, 0, 0);
+        doc.tiles.get_mut(&(0, 0)).unwrap().tile.splines.iter_mut().find(|s| s.id == 2).unwrap().file = "Splines\\foot.sli".into();
+        let mut ed = Editor::default();
+        ed.open(doc);
+        ed.set_tool(Tool::Select);
+        ed.follow_ground = false;
+        ed.snap_surface = false;
+        ed.snap_roads = true;
+        ed.ctrl_held = ctrl;
+        let mut assets = Assets::new(std::env::temp_dir().join("openmapper-no-omsi"), std::env::temp_dir().join("openmapper-no-content"));
+        assets.splines.insert("splines\\road.sli".into(), crate::assets::Slot::Ready(road.clone()));
+        assets.splines.insert("splines\\foot.sli".into(), crate::assets::Slot::Ready(foot.clone()));
+        let lib = crate::library::Library::default();
+        // (its start dragged to a metre past the road's end, beside the east footway there)
+        ed.select(Some(Sel::Spline((0, 0), 2)));
+        ed.hover_ray(&mut assets, &lib, DVec3::new(105.5, 141.0, 40.0), -DVec3::Z);
+        ed.drag = Drag::Reshape((0, 0), 2, Handle::Start);
+        ed.tick(&mut assets, 0.016, true);
+        ed.tick(&mut assets, 0.0, false);
+        let doc = ed.doc.as_ref().unwrap();
+        let org = tile_origin((0, 0));
+        doc.tiles[&(0, 0)].tile.splines.iter().filter(|s| !s.deleted && s.file == "Splines\\foot.sli").map(|s| omsi_geometry::SplineCurve::from_map(s, org).point_at(0.0)).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap()
+    };
+    let p = run(false);
+    assert!((p - DVec3::new(105.0, 140.0, -0.1)).length() < 0.05, "on the road's east footway: {p:?}");
+    let p = run(true);
+    assert!((p.truncate() - DVec2::new(105.5, 141.0)).length() < 0.05, "Ctrl: to the cursor: {p:?}");
+}

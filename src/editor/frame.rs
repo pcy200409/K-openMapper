@@ -277,7 +277,12 @@ impl Editor {
                 // same way round: it goes onto that end, at its height and in line with it, and
                 // the two are linked when it is let go, as a road drawn on from it is)
                 self.reshape_join = match (h, ai, self.reshape_plate, &lane) {
-                    (Handle::Start | Handle::End, false, None, None) => self.join_end_near(assets, k, id, h == Handle::End, c.truncate()).map(|(x, q, arrive)| (h == Handle::End, x, q, arrive)),
+                    (Handle::Start | Handle::End, false, None, None) => self
+                        .join_end_near(assets, k, id, h == Handle::End, c.truncate())
+                        .map(|(x, q, arrive)| (h == Handle::End, Some(x), q, arrive))
+                        // (a footway's end on the end of the footway round a plate's corner or
+                        // at a road's end: laid on it, nothing to link)
+                        .or_else(|| self.walk_end_for(assets, k, id, h == Handle::End, c.truncate()).map(|(q, arrive)| (h == Handle::End, None, q, arrive))),
                     _ => None,
                 };
                 if let Some((_, _, q, _)) = self.reshape_join {

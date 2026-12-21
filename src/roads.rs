@@ -205,6 +205,9 @@ pub struct Anchor {
     /// A point in the middle of a road: the new road joins it there and the road is cut in
     /// two at that point (tile, id, distance along it, its half width).
     pub mid: Option<((i32, i32), i64, f64, f64)>,
+    /// The spline laid from here is mirrored (or not), to lie as what is there asks: a
+    /// footway put on the end of another, its kerb on the kerb (`walk_ends`).
+    pub mirror: Option<bool>,
 }
 
 /// The road the user is drawing, from its start to the cursor.
