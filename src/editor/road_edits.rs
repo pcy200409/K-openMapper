@@ -606,7 +606,16 @@ impl Editor {
             return;
         }
         // (a cursor on the plane far beyond the map, looking at the horizon: no road there)
-        let Some(segs) = roads::plan(&start, fixed, target, end_anchor.as_ref()).filter(|s| roads::total_length(s) <= crate::draw::MAX_LENGTH) else { return };
+        // (a footpath that cannot bend from the way one end runs to the other's goes straight:
+        // people join paths at their ends whichever way these run - from a pavement's end
+        // across to a crossing's cube, say)
+        let walk = self.drawing_paths() && self.path_kind(assets) == 1;
+        let Some(segs) = roads::plan(&start, fixed, target, end_anchor.as_ref())
+            .or_else(|| walk.then(|| roads::plan(&start, false, end_anchor.map(|a| a.pos.truncate()).unwrap_or(target), None)).flatten())
+            .filter(|s| roads::total_length(s) <= crate::draw::MAX_LENGTH)
+        else {
+            return;
+        };
         let z1 = match snap {
             _ if self.road_plate_end.is_some() => self.road_plate_end.unwrap().1.z,
             Some(a) => a.pos.z,

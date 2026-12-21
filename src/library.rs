@@ -108,6 +108,10 @@ pub struct Asset {
     /// How many `[path]`s it has: only an object with paths can be a crossing the editor
     /// works on, whatever else it holds (a signal head is in Junctions too, and has none).
     pub paths: usize,
+    /// Runs a light program and its paths are all pedestrians' (`[path]`s of kind 1): a
+    /// signalled pedestrian crossing's cube, the one pedestrian heads link to (a junction
+    /// plate has its footpaths among its streets' paths).
+    pub walk_light: bool,
     // splines
     /// Half the width of the drawn profile (m).
     pub half_width: f32,
@@ -486,7 +490,7 @@ mod cache {
     }
 
     fn line((st, a): &(Stamp, Asset)) -> String {
-        let flags = [a.from_content, a.is_bus_stop, a.is_entry_point, a.is_car_park, a.abs_height, a.lamp, a.light_head, a.light_program].iter().map(|b| if *b { '1' } else { '0' }).collect::<String>();
+        let flags = [a.from_content, a.is_bus_stop, a.is_entry_point, a.is_car_park, a.abs_height, a.lamp, a.light_head, a.light_program, a.walk_light].iter().map(|b| if *b { '1' } else { '0' }).collect::<String>();
         let helpers = a.helpers.iter().map(|h| format!("{}\u{2}{}\u{2}{}\u{2}{}\u{2}{}\u{2}{}\u{2}{}", clean(&h.spline), h.x, h.y, h.z, h.heading, h.length, h.radius)).collect::<Vec<_>>().join("\u{1}");
         let paths = a.spline_paths.iter().map(|(k, d)| format!("{k},{d}")).collect::<Vec<_>>().join(";");
         format!(
@@ -516,7 +520,7 @@ mod cache {
             return None;
         }
         let b: Vec<bool> = f[8].chars().map(|c| c == '1').collect();
-        if b.len() != 8 {
+        if b.len() != 9 {
             return None;
         }
         let lanes: Vec<u8> = f[11].split(',').filter_map(|x| x.parse().ok()).collect();
@@ -544,6 +548,7 @@ mod cache {
             lamp: b[5],
             light_head: b[6],
             light_program: b[7],
+            walk_light: b[8],
             helpers,
             paths: f[9].parse().ok()?,
             half_width: f[10].parse().ok()?,
@@ -640,6 +645,7 @@ pub fn roads_for_tests(list: &[(&str, f32)]) -> Library {
             light_program: false,
             helpers: Vec::new(),
             paths: 0,
+            walk_light: false,
             half_width: *half,
             lanes: (0, 0, 0),
             spline_paths: Vec::new(),
@@ -673,6 +679,7 @@ fn describe(root: &Path, path: &Path, kind: Kind, from_content: bool) -> Option<
         light_program: false,
         helpers: Vec::new(),
         paths: 0,
+        walk_light: false,
         half_width: 0.0,
         lanes: (0, 0, 0),
         spline_paths: Vec::new(),
@@ -702,6 +709,7 @@ fn describe(root: &Path, path: &Path, kind: Kind, from_content: bool) -> Option<
             a.light_program = !sco.traffic_lights.is_empty();
             a.helpers = sco.spline_helpers.clone();
             a.paths = sco.paths.len();
+            a.walk_light = a.light_program && !sco.paths.is_empty() && sco.paths.iter().all(|p| p.kind == 1);
             let has_mesh = !sco.model.meshes.is_empty() || sco.model_file.is_some() || sco.tree.is_some();
             a.category = if sco.is_bus_stop || sco.is_entry_point {
                 Category::Stops
