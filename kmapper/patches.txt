@@ -3,6 +3,7 @@
 branding
 patch/korean-line-map
 patch/osm-extrude
+patch/kr-public-data
 patch/path-snap
 patch/cube-lanes
 patch/attach-parent
