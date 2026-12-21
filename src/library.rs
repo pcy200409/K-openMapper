@@ -108,6 +108,10 @@ pub struct Asset {
     /// How many `[path]`s it has: only an object with paths can be a crossing the editor
     /// works on, whatever else it holds (a signal head is in Junctions too, and has none).
     pub paths: usize,
+    /// Runs a light program and its paths are all pedestrians' (`[path]`s of kind 1): a
+    /// signalled pedestrian crossing's cube, the one pedestrian heads link to (a junction
+    /// plate has its footpaths among its streets' paths).
+    pub walk_light: bool,
     // splines
     /// Half the width of the drawn profile (m).
     pub half_width: f32,
@@ -442,6 +446,7 @@ pub fn roads_for_tests(list: &[(&str, f32)]) -> Library {
             light_program: false,
             helpers: Vec::new(),
             paths: 0,
+            walk_light: false,
             half_width: *half,
             lanes: (0, 0, 0),
             spline_paths: Vec::new(),
@@ -475,6 +480,7 @@ fn describe(root: &Path, path: &Path, kind: Kind, from_content: bool) -> Option<
         light_program: false,
         helpers: Vec::new(),
         paths: 0,
+        walk_light: false,
         half_width: 0.0,
         lanes: (0, 0, 0),
         spline_paths: Vec::new(),
@@ -504,6 +510,7 @@ fn describe(root: &Path, path: &Path, kind: Kind, from_content: bool) -> Option<
             a.light_program = !sco.traffic_lights.is_empty();
             a.helpers = sco.spline_helpers.clone();
             a.paths = sco.paths.len();
+            a.walk_light = a.light_program && !sco.paths.is_empty() && sco.paths.iter().all(|p| p.kind == 1);
             let has_mesh = !sco.model.meshes.is_empty() || sco.model_file.is_some() || sco.tree.is_some();
             a.category = if sco.is_bus_stop || sco.is_entry_point {
                 Category::Stops

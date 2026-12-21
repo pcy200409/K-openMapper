@@ -298,6 +298,7 @@ fn only_objects_with_paths_are_offered() {
         half_width: 0.0,
         lanes: (0, 0, 0),
         spline_paths: Vec::new(),
+        walk_light: false,
     };
     let mut lib = Library::default();
     lib.assets.push(mk("Traffic_Light\\Head.sco", Category::Junctions, 0));

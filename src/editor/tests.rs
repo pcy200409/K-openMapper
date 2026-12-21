@@ -5668,3 +5668,41 @@ fn ground_under_a_plate_with_its_ends_in_a_line_is_not_tilted_across_it() {
         assert!((-0.3..=0.05).contains(&z), "{p}: {z}");
     }
 }
+
+/// An AI footpath that cannot bend from the way its start runs to where it goes is drawn
+/// straight (people join paths at their ends whichever way these run: a pavement's end to a
+/// crossing cube's beside it); a street's path is refused as before.
+#[test]
+fn a_footpath_too_sharp_to_bend_goes_straight() {
+    let mut ed = Editor::default();
+    ed.open(flat_map(1));
+    ed.set_tool(Tool::Logic);
+    ed.set_logic(LogicMode::Paths);
+    let mut assets = Assets::new(std::env::temp_dir().join("openmapper-no-omsi"), std::env::temp_dir().join("openmapper-no-content"));
+    let path = |kind: i32| crate::assets::SplineModel {
+        def: omsi_scenery::Spline {
+            paths: vec![omsi_scenery::PathDef { kind, start: [0.0; 3], end: [0.0; 3], width: 1.0, direction: 2, params: Vec::new() }],
+            ..Default::default()
+        },
+        materials: Vec::new(),
+        half_width: 0.5,
+    };
+    assets.splines.insert("splines\\walk.sli".into(), crate::assets::Slot::Ready(std::sync::Arc::new(path(1))));
+    assets.splines.insert("splines\\drive.sli".into(), crate::assets::Slot::Ready(std::sync::Arc::new(path(0))));
+    let lib = crate::library::Library::default();
+    // (from an end running north, to a point behind it)
+    let start = Anchor { pos: DVec3::new(100.0, 100.0, 0.0), heading: 0.0, ..Default::default() };
+    ed.set_path_type("Splines\\drive.sli".into());
+    ed.road_start = Some((start, true));
+    ed.hover_point(&mut assets, &lib, DVec3::new(100.8, 95.0, 0.0));
+    assert!(ed.road_plan.is_none(), "a street's path bent back on itself");
+    ed.set_path_type("Splines\\walk.sli".into());
+    ed.road_start = Some((start, true));
+    ed.hover_point(&mut assets, &lib, DVec3::new(100.8, 95.0, 0.0));
+    let (segs, ..) = ed.road_plan.clone().expect("the footpath was refused");
+    assert_eq!(segs.len(), 1);
+    assert_eq!(segs[0].radius, 0.0);
+    assert!((segs[0].end() - DVec2::new(100.8, 95.0)).length() < 0.05);
+    ed.left_press(&mut assets, &lib, false);
+    assert_eq!(ed.doc.as_ref().unwrap().tiles[&(0, 0)].tile.splines.len(), 1, "the footpath was not built");
+}

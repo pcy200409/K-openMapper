@@ -238,17 +238,33 @@ pub(crate) fn set_folder(last: Option<&str>) -> String {
 pub(crate) struct Holder {
     pub pos: DVec2,
     pub way: Option<(DVec2, f64, bool)>,
+    /// A pedestrian crossing's cube ([`crate::library::Asset::walk_light`]).
+    pub walk: bool,
+}
+
+/// Whether a signal head's file is a pedestrian head: a word of its path begins `ped` or
+/// `fussg` (`Korean Traffic light v4\...\Ped\Steel\Ped_Steel1.sco`, `Fussgaengerampel`).
+pub(crate) fn walk_head(file: &str) -> bool {
+    file.split(|c: char| !c.is_alphanumeric()).map(|w| w.to_lowercase()).any(|w| w.starts_with("ped") || w.starts_with("fussg") || w.starts_with("fußg"))
 }
 
 /// Which crossing a signal head at `head` takes its light from. A head stands across the
 /// junction from the lane it is for, over it or beside it: the cube whose traffic comes at
 /// the head, of the head's kind (a turn-across arrow head for the turn-across cube), the
 /// nearest such; with no cube facing it, the nearest crossing within 40 m as before (a
-/// junction plate's program).
-pub(crate) fn holder_for(head: DVec2, across: bool, holders: &[Holder]) -> Option<usize> {
+/// junction plate's program). A pedestrian head (`walk`) takes the nearest pedestrian
+/// crossing's cube within 30 m first; no other head takes one.
+pub(crate) fn holder_for(head: DVec2, across: bool, walk: bool, holders: &[Holder]) -> Option<usize> {
+    if walk {
+        let near = holders.iter().enumerate().filter(|(_, h)| h.walk).map(|(i, h)| (i, (h.pos - head).length())).filter(|c| c.1 < 30.0).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = near {
+            return Some(i);
+        }
+    }
     let facing: Vec<(usize, f64, bool)> = holders
         .iter()
         .enumerate()
+        .filter(|(_, h)| !h.walk)
         .filter_map(|(i, h)| {
             let (p, way, turn) = h.way?;
             let d = head - p;
@@ -259,7 +275,7 @@ pub(crate) fn holder_for(head: DVec2, across: bool, holders: &[Holder]) -> Optio
     let best = |v: &mut dyn Iterator<Item = &(usize, f64, bool)>| v.min_by(|a, b| a.1.total_cmp(&b.1)).map(|f| f.0);
     best(&mut facing.iter().filter(|f| f.2 == across))
         .or_else(|| best(&mut facing.iter()))
-        .or_else(|| holders.iter().enumerate().map(|(i, h)| (i, (h.pos - head).length())).filter(|c| c.1 < 40.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|c| c.0))
+        .or_else(|| holders.iter().enumerate().filter(|(_, h)| !h.walk).map(|(i, h)| (i, (h.pos - head).length())).filter(|c| c.1 < 40.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|c| c.0))
 }
 
 impl Editor {
@@ -280,11 +296,11 @@ impl Editor {
                 }
                 let Some(a) = lib.find(&o.file).filter(|a| a.light_program) else { continue };
                 let way = (a.paths > 0 && a.paths <= 2).then(|| (p, roads::norm_deg(o.rot[0]), turns_across(&o.file, left_hand)));
-                found.push((o.id, a.name.clone(), Holder { pos: p, way }));
+                found.push((o.id, a.name.clone(), Holder { pos: p, way, walk: a.walk_light }));
             }
         }
         let holders: Vec<Holder> = found.iter().map(|f| f.2).collect();
-        let i = holder_for(head, turns_across(file, left_hand), &holders)?;
+        let i = holder_for(head, turns_across(file, left_hand), walk_head(file), &holders)?;
         Some((found[i].0, found[i].1.clone(), found[i].2.way.map(|w| w.1)))
     }
 
@@ -499,16 +515,43 @@ mod tests {
     #[test]
     fn a_head_across_the_junction_takes_the_light_of_the_lanes_coming_at_it() {
         let (cubes, _) = junction();
-        let holders: Vec<Holder> = cubes.iter().map(|c| Holder { pos: c.pos.truncate(), way: Some((c.pos.truncate(), c.heading, c.across)) }).collect();
+        let holders: Vec<Holder> = cubes.iter().map(|c| Holder { pos: c.pos.truncate(), way: Some((c.pos.truncate(), c.heading, c.across)), walk: false }).collect();
         // over the lanes going south, on the south side (6 m beyond the south stop line)
-        assert_eq!(holder_for(DVec2::new(-4.0, -22.0), false, &holders), Some(1));
-        assert_eq!(holder_for(DVec2::new(-2.0, -22.0), true, &holders), Some(0));
+        assert_eq!(holder_for(DVec2::new(-4.0, -22.0), false, false, &holders), Some(1));
+        assert_eq!(holder_for(DVec2::new(-2.0, -22.0), true, false, &holders), Some(0));
         // the west approach's (going east), over its lanes on the east side
-        assert_eq!(holder_for(DVec2::new(22.0, -4.0), false, &holders), Some(7));
+        assert_eq!(holder_for(DVec2::new(22.0, -4.0), false, false, &holders), Some(7));
         // nothing facing it: the nearest within 40 m, as for a junction plate
-        let plate = [Holder { pos: DVec2::new(100.0, 0.0), way: None }];
-        assert_eq!(holder_for(DVec2::new(110.0, 5.0), false, &plate), Some(0));
-        assert_eq!(holder_for(DVec2::new(160.0, 5.0), false, &plate), None);
+        let plate = [Holder { pos: DVec2::new(100.0, 0.0), way: None, walk: false }];
+        assert_eq!(holder_for(DVec2::new(110.0, 5.0), false, false, &plate), Some(0));
+        assert_eq!(holder_for(DVec2::new(160.0, 5.0), false, false, &plate), None);
+    }
+
+    /// A pedestrian head takes the pedestrian crossing's cube (K_PedCross) - not the car
+    /// cube at the stop line it stands across from; a car head never takes that cube; with
+    /// no pedestrian cube near, a pedestrian head takes a car cube as Korean junctions do.
+    #[test]
+    fn a_pedestrian_head_takes_the_light_of_the_pedestrian_crossing() {
+        assert!(walk_head("Sceneryobjects\\Korean Traffic light v4\\LED Type\\Pattern Type 1\\Ped\\Steel\\Black\\Ped_Steel1.sco"));
+        assert!(walk_head("Sceneryobjects\\Ampel\\Fussgaengerampel.sco"));
+        assert!(!walk_head("Sceneryobjects\\Korean Traffic light v4\\LED Type\\Pattern Type 1\\3\\TrafficLight_3.sco"));
+        assert!(!walk_head("Sceneryobjects\\X\\Speedlight.sco"));
+        // a mid-block crossing: car cubes at the stop lines (going north at y -5, south at +5),
+        // the pedestrian cube in the middle across the road
+        let holders = [
+            Holder { pos: DVec2::new(2.0, -5.0), way: Some((DVec2::new(2.0, -5.0), 0.0, false)), walk: false },
+            Holder { pos: DVec2::new(-2.0, 5.0), way: Some((DVec2::new(-2.0, 5.0), 180.0, false)), walk: false },
+            Holder { pos: DVec2::new(0.0, 0.0), way: Some((DVec2::new(0.0, 0.0), 90.0, false)), walk: true },
+        ];
+        // pedestrian heads on both kerbs
+        assert_eq!(holder_for(DVec2::new(11.6, 2.5), false, true, &holders), Some(2));
+        assert_eq!(holder_for(DVec2::new(-11.6, -2.5), false, true, &holders), Some(2));
+        // a car head beyond the crossing on the right of the lanes going north, and one in
+        // line with the pedestrian cube's path
+        assert_eq!(holder_for(DVec2::new(6.0, 10.0), false, false, &holders), Some(0));
+        assert_eq!(holder_for(DVec2::new(15.0, 0.5), false, false, &holders), Some(0));
+        // no pedestrian cube within 30 m: the car cube as before
+        assert_eq!(holder_for(DVec2::new(6.0, 10.0), false, true, &holders[..2]), Some(0));
     }
 
     #[test]
