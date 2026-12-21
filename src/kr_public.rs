@@ -369,17 +369,21 @@ impl Report {
 /// OpenStreetMap's main roads and streets with their lanes and one-way-ness as the node-link has
 /// them: each way followed every 4 m, the links running along it within 10 m (turned no more
 /// than 25° from it) found each way. Links both ways: open both ways, their lanes added; links
-/// one way only: one-way that way (turned round if OpenStreetMap drew it the other way). A way
-/// is judged on six tenths of it at least; one OpenStreetMap calls one-way stays one-way, its
+/// one way only: one-way that way (turned round if OpenStreetMap drew it the other way), unless
+/// the other way's links run within 30 m (a divided road drawn as one line: open both ways, its
+/// two sides' lanes added). Traffic keeps right: a link this way counts on the line's right only,
+/// one the other way on its left (a road beside is not this one). A way is judged on six tenths of it at least; one OpenStreetMap calls one-way stays one-way, its
 /// lanes those of its own way. `to_m`: latitude, longitude to the links' metres.
 pub fn correct(ways: &[Way], links: &[Link], to_m: impl Fn(f64, f64) -> DVec2) -> (Vec<Way>, Report) {
     const CELL: f64 = 25.0;
     const NEAR: f64 = 10.0;
+    // (the other way of a divided road: its carriageways' links some 15 m either side)
+    const WIDE: f64 = 30.0;
     let along = 25f64.to_radians().cos();
     let mut grid: HashMap<(i64, i64), Vec<(usize, usize)>> = HashMap::new();
     for (li, l) in links.iter().enumerate() {
         for (si, s) in l.pts.windows(2).enumerate() {
-            let (lo, hi) = (s[0].min(s[1]) - DVec2::splat(NEAR), s[0].max(s[1]) + DVec2::splat(NEAR));
+            let (lo, hi) = (s[0].min(s[1]) - DVec2::splat(WIDE), s[0].max(s[1]) + DVec2::splat(WIDE));
             for x in (lo.x / CELL).floor() as i64..=(hi.x / CELL).floor() as i64 {
                 for y in (lo.y / CELL).floor() as i64..=(hi.y / CELL).floor() as i64 {
                     grid.entry((x, y)).or_default().push((li, si));
@@ -405,8 +409,8 @@ pub fn correct(ways: &[Way], links: &[Link], to_m: impl Fn(f64, f64) -> DVec2) -
             continue;
         }
         report.looked += 1;
-        let (mut n, mut nf, mut nb) = (0usize, 0usize, 0usize);
-        let (mut lf, mut lb) = (Vec::new(), Vec::new());
+        let (mut n, mut nf, mut nb, mut nfw, mut nbw) = (0usize, 0usize, 0usize, 0usize, 0usize);
+        let (mut lf, mut lb, mut lfw, mut lbw) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut s0 = 0.0;
         for s in pts.windows(2) {
             let seg = s[1] - s[0];
@@ -423,6 +427,7 @@ pub fn correct(ways: &[Way], links: &[Link], to_m: impl Fn(f64, f64) -> DVec2) -
                     let p = s[0] + d * t;
                     n += 1;
                     let (mut f, mut b): (Option<(f64, u8, f64)>, Option<(f64, u8, f64)>) = (None, None);
+                    let (mut fw, mut bw): (Option<(f64, u8)>, Option<(f64, u8)>) = (None, None);
                     let c = ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64);
                     for &(li, si) in grid.get(&c).into_iter().flatten() {
                         let (a, bb) = (links[li].pts[si], links[li].pts[si + 1]);
@@ -438,10 +443,22 @@ pub fn correct(ways: &[Way], links: &[Link], to_m: impl Fn(f64, f64) -> DVec2) -
                         }
                         let q = a + u * (p - a).dot(u).clamp(0.0, sl);
                         let dist = (q - p).length();
+                        if dist > WIDE {
+                            continue;
+                        }
+                        // (traffic keeps right: a link this way lies on the line's right, one the
+                        // other way on its left, give or take 3 m; else it is a road beside)
+                        let side = d.perp_dot(q - p);
+                        if (cos > 0.0 && side > 3.0) || (cos < 0.0 && side < -3.0) {
+                            continue;
+                        }
+                        let wide = if cos > 0.0 { &mut fw } else { &mut bw };
+                        if wide.map(|x| dist < x.0).unwrap_or(true) {
+                            *wide = Some((dist, links[li].lanes));
+                        }
                         if dist > NEAR {
                             continue;
                         }
-                        let side = d.perp_dot(q - p);
                         let slot = if cos > 0.0 { &mut f } else { &mut b };
                         if slot.map(|x| dist < x.0).unwrap_or(true) {
                             *slot = Some((dist, links[li].lanes, side));
@@ -469,6 +486,18 @@ pub fn correct(ways: &[Way], links: &[Link], to_m: impl Fn(f64, f64) -> DVec2) -
                             lb.push(y.1);
                         }
                     }
+                    if let Some(x) = fw {
+                        nfw += 1;
+                        if x.1 > 0 {
+                            lfw.push(x.1);
+                        }
+                    }
+                    if let Some(y) = bw {
+                        nbw += 1;
+                        if y.1 > 0 {
+                            lbw.push(y.1);
+                        }
+                    }
                 }
                 t += 4.0;
             }
@@ -480,14 +509,15 @@ pub fn correct(ways: &[Way], links: &[Link], to_m: impl Fn(f64, f64) -> DVec2) -
             continue;
         }
         let (cf, cb) = (nf as f64 / n as f64, nb as f64 / n as f64);
-        let (mf, mb) = (median(&mut lf), median(&mut lb));
+        let (cfw, cbw) = (nfw as f64 / n as f64, nbw as f64 / n as f64);
+        let (mf, mb, mfw, mbw) = (median(&mut lf), median(&mut lb), median(&mut lfw), median(&mut lbw));
         if cf >= 0.6 || cb >= 0.6 {
             report.matched += 1;
         }
         let lanes = if w.oneway {
             if cf >= 0.6 {
                 Some(mf)
-            } else if cb >= 0.6 && cf < 0.2 {
+            } else if cb >= 0.6 && cfw < 0.2 {
                 report.disputed += 1;
                 None
             } else {
@@ -495,11 +525,15 @@ pub fn correct(ways: &[Way], links: &[Link], to_m: impl Fn(f64, f64) -> DVec2) -
             }
         } else if cf >= 0.6 && cb >= 0.6 {
             Some(mf.saturating_add(mb).min(12))
-        } else if cf >= 0.6 && cb < 0.2 {
+        } else if cf >= 0.6 && cbw >= 0.6 {
+            Some(mf.saturating_add(mbw).min(12))
+        } else if cb >= 0.6 && cfw >= 0.6 {
+            Some(mb.saturating_add(mfw).min(12))
+        } else if cf >= 0.6 && cbw < 0.2 {
             w2.oneway = true;
             report.oneway += 1;
             Some(mf)
-        } else if cb >= 0.6 && cf < 0.2 {
+        } else if cb >= 0.6 && cfw < 0.2 {
             w2.oneway = true;
             w2.nodes.reverse();
             w2.geometry.reverse();
@@ -672,6 +706,30 @@ mod tests {
         assert!(b.len() > 2000 && known > 1000);
     }
 
+    /// The node-link of NODELINK (its zip) laid onto OpenStreetMap's roads of a square kilometre of
+    /// Nonsan; each way before and after written to NODELINK_OUT for a look over the photograph.
+    #[test]
+    #[ignore]
+    fn nonsans_roads_take_the_node_links_lanes() {
+        let path = PathBuf::from(std::env::var("NODELINK").expect("NODELINK"));
+        let b = [36.2015, 127.0835, 36.2095, 127.0935];
+        let t = std::time::Instant::now();
+        let shp = find_links_file(&path).unwrap();
+        let links = read_links(&shp, area_of(b)).unwrap();
+        eprintln!("nonsan: {} links read in {:.1} s", links.len(), t.elapsed().as_secs_f64());
+        let ways = crate::osm::parse(&crate::geo::fetch::overpass(&crate::osm::query(b)).unwrap()).unwrap();
+        let (out, r) = correct(&ways, &links, tm5186);
+        eprintln!("nonsan: {r:?}");
+        if let Ok(o) = std::env::var("NODELINK_OUT") {
+            let rows: Vec<serde_json::Value> = ways.iter().zip(&out).map(|(a, z)| serde_json::json!({"class": format!("{:?}", a.class), "geometry": a.geometry, "before": [a.lanes, a.oneway], "after": [z.lanes, z.oneway], "turned": a.geometry.first() != z.geometry.first()})).collect();
+            let ls: Vec<serde_json::Value> = links.iter().map(|l| serde_json::json!({"lanes": l.lanes, "pts": l.pts.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>()})).collect();
+            std::fs::write(o, serde_json::json!({"ways": rows, "links": ls}).to_string()).unwrap();
+        }
+        assert!(r.matched > 40, "{r:?}");
+        // (no road of three lanes or more made one-way: a divided road drawn as one line)
+        assert!(ways.iter().zip(&out).all(|(a, z)| a.oneway == z.oneway || a.lanes < 3), "a wide road made one-way");
+    }
+
     #[test]
     fn a_box_is_asked_for_in_blocks_and_pages_are_read() {
         let b = blocks([36.0, 127.0, 36.025, 127.012], 0.01);
@@ -735,6 +793,16 @@ mod tests {
     }
 
     #[test]
+    fn a_divided_road_drawn_as_one_line_stays_open_both_ways() {
+        let id = |la: f64, lo: f64| DVec2::new(lo, la);
+        // a median: the eastbound links 4 m south of the line, the westbound 16 m north
+        let links = vec![Link { pts: vec![DVec2::new(-10.0, -4.0), DVec2::new(210.0, -4.0)], lanes: 2 }, Link { pts: vec![DVec2::new(210.0, 16.0), DVec2::new(-10.0, 16.0)], lanes: 2 }];
+        let (out, r) = correct(&[way(&[m(0.0, 0.0), m(0.0, 200.0)], false, 4)], &links, id);
+        assert_eq!((out[0].oneway, out[0].lanes), (false, 4), "{r:?}");
+        assert_eq!(r.oneway + r.reversed, 0);
+    }
+
+    #[test]
     fn a_road_beside_a_street_does_not_give_it_its_lanes_and_a_one_way_street_keeps_its_way() {
         let id = |la: f64, lo: f64| DVec2::new(lo, la);
         // a four-lane road's links 7 and 13 m to the north of a lane-less alley
@@ -745,8 +813,7 @@ mod tests {
         ];
         let ways = vec![way(&[m(0.0, 0.0), m(0.0, 200.0)], false, 0), way(&[m(100.0, 0.0), m(100.0, 200.0)], true, 0)];
         let (out, r) = correct(&ways, &links, id);
-        assert!(!(out[0].oneway && out[0].lanes == 4), "not both ways of the road beside it");
-        assert_eq!(out[0].lanes, 2, "the nearer way only: {:?}", out[0]);
+        assert_eq!((out[0].oneway, out[0].lanes), (false, 0), "the road beside gives it nothing: {:?}", out[0]);
         assert_eq!((out[1].oneway, &out[1].geometry[0]), (true, &(100.0, 0.0)), "OpenStreetMap's one-way kept as it runs");
         assert_eq!(r.disputed, 1);
     }
