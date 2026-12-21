@@ -724,9 +724,11 @@ impl OsmUi {
                         let dirs: Vec<String> = d.split(',').map(|x| x.trim().to_string()).filter(|x| x != "-" && !x.eq_ignore_ascii_case("korean")).collect();
                         let dirs = building_dirs(&dirs, korean || d.split(',').any(|x| x.trim().eq_ignore_ascii_case("korean")));
                         // (OPENMAPPER_BUILDINGS_FROM: a GeoJSON file or folder in place of OpenStreetMap's)
-                        // (`vworld`: the Korean building register with the VWorld key)
+                        // (`vworld`: the Korean building register with the VWorld key, the
+                        // preferences' or OPENMAPPER_VWORLD_KEY's)
+                        let vworld_key = self.kr.key.clone().or_else(|| std::env::var("OPENMAPPER_VWORLD_KEY").ok().filter(|k| !k.trim().is_empty()));
                         let o = match std::env::var_os("OPENMAPPER_BUILDINGS_FROM") {
-                            Some(p) if p.eq_ignore_ascii_case("vworld") => match &self.kr.key {
+                            Some(p) if p.eq_ignore_ascii_case("vworld") => match &vworld_key {
                                 Some(k) => crate::kr_public::vworld_buildings(k, b).unwrap_or_else(|e| {
                                     log::warn!("buildings: {e}");
                                     Vec::new()
