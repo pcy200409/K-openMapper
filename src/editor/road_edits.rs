@@ -1766,6 +1766,17 @@ impl Editor {
     pub(super) fn loose_ends_joined(&mut self, assets: &mut Assets) -> usize {
         let (Some(content), asphalt) = (self.content_dir.clone(), self.asphalt.clone()) else { return 0 };
         let Some(doc) = self.doc.as_ref() else { return 0 };
+        // (the ends a plate holds already, at its helpers: no loose ends. Taken for loose, a
+        // second plate was laid over nearly every junction, the same or a few metres off: on
+        // the flat one hid the other, on a slope one's kerbs stood across the other's roadway)
+        let mut held: Vec<DVec2> = Vec::new();
+        for (k, t) in &doc.tiles {
+            for o in t.tile.objects.iter().filter(|o| is_own_junction(&o.file)) {
+                let Some((abs, helpers)) = plate_helpers(&content, assets, &o.file) else { continue };
+                held.extend(selection::helper_points(doc, *k, o.id, abs, &helpers).iter().map(|(p, _)| p.truncate()));
+            }
+        }
+        let is_held = |q: DVec3| held.iter().any(|h| (*h - q.truncate()).length() < 0.6);
         // the free ends of roads, heading out (not those at the map's edge)
         let mut ends: Vec<(crate::junction::Arm, DVec3, f64)> = Vec::new();
         for (k, t) in &doc.tiles {
@@ -1777,7 +1788,7 @@ impl Editor {
                 }
                 let c = omsi_geometry::SplineCurve::from_map(s, org);
                 for (free, q, at_end, on) in [(s.prev_id == 0, c.point_at(0.0), false, roads::norm_deg(s.heading + 180.0)), (s.next_id == 0, c.end_point(), true, roads::norm_deg(c.heading_at(s.length)))] {
-                    if free && doc.tiles.contains_key(&tile_of(q.truncate() + roads::dir(on) * 6.0)) {
+                    if free && !is_held(q) && doc.tiles.contains_key(&tile_of(q.truncate() + roads::dir(on) * 6.0)) {
                         ends.push((crate::junction::Arm { key: *k, id: s.id, at_end }, q, on));
                     }
                 }
@@ -1823,7 +1834,33 @@ impl Editor {
             groups.push((centre, facing.iter().map(|&j| ends[j].0).collect()));
         }
         let mut made = 0;
+        let mut folded = false;
         for (centre, mut arms) in groups {
+            // (a plate already standing there: a second laid over it, on a slope the two at
+            // different heights, one's kerbs and footways across the other's roadway, a wall to
+            // the tyres. The ends are taken into that one instead, made again with them all;
+            // or, all of them a junction too complex for a plate, it is left as it is)
+            if let Some((jk, jid, held)) = self.plate_over(assets, &content, centre, &arms) {
+                let Some(doc) = self.doc.as_mut() else { break };
+                let mut all = held.clone();
+                all.extend(arms.iter().copied().filter(|a| !held.iter().any(|h| h.id == a.id && h.at_end == a.at_end)));
+                let mid = (centre + doc.object(jk, jid).map(|o| tile_origin(jk).extend(0.0) + DVec3::from(o.pos)).unwrap_or(centre)) * 0.5;
+                let outs: Vec<f64> = arm_ends_world(doc, &all).iter().map(|e| roads::heading_of(e.truncate() - mid.truncate())).collect();
+                if let Some(why) = crate::osm_korean::complexity(&outs) {
+                    log::info!("osm: road ends left loose at ({:.0}, {:.0}) beside junction {jid}, left loose: {why}", centre.x, centre.y);
+                    continue;
+                }
+                self.history.touch_tile(doc, jk);
+                let held = fold_into_plate(doc, assets, &content, jk, jid, centre);
+                let pending = self.pending_arms.entry(jid).or_default();
+                pending.extend(held);
+                pending.extend(arms.iter().copied());
+                self.pending_rebuild.push(jid);
+                folded = true;
+                log::info!("osm: road ends left loose at ({:.0}, {:.0}) taken into junction {jid} beside them, arms {:?}", centre.x, centre.y, arms.iter().map(|a| a.id).collect::<Vec<_>>());
+                made += 1;
+                continue;
+            }
             let Some(doc) = self.doc.as_mut() else { break };
             let reach = crate::junction::reach(doc, assets, centre, &arms) + 20.0;
             let (lo, hi) = (tile_of(centre.truncate() - DVec2::splat(reach)), tile_of(centre.truncate() + DVec2::splat(reach)));
@@ -1862,7 +1899,51 @@ impl Editor {
                 Err(e) => log::warn!("osm: road ends left loose at ({:.0}, {:.0}): {e}", centre.x, centre.y),
             }
         }
+        if folded {
+            self.rebuild_pending(assets);
+            self.pending_options.clear();
+            self.pending_arms.clear();
+        }
         made
+    }
+
+    /// One of openMapper's junction plates a plate of `arms` round `centre` would lie over:
+    /// `centre` on it, or one of their ends, within most of its reach (out to its arms' ends).
+    /// (Its tile, IDCode and the arms it holds now.)
+    fn plate_over(&self, assets: &mut Assets, content: &std::path::Path, centre: DVec3, arms: &[crate::junction::Arm]) -> Option<(TileKey, i64, Vec<crate::junction::Arm>)> {
+        let doc = self.doc.as_ref()?;
+        let mine: Vec<DVec2> = arm_ends_world(doc, arms).iter().map(|e| e.truncate()).collect();
+        let mut best: Option<(f64, TileKey, i64)> = None;
+        for (k, t) in &doc.tiles {
+            for o in t.tile.objects.iter().filter(|o| is_own_junction(&o.file)) {
+                let at = tile_origin(*k) + DVec2::new(o.pos[0], o.pos[1]);
+                let d = (at - centre.truncate()).length();
+                if d > 80.0 {
+                    continue;
+                }
+                let Some((abs, helpers)) = plate_helpers(content, assets, &o.file) else { continue };
+                let pts = selection::helper_points(doc, *k, o.id, abs, &helpers);
+                let r = pts.iter().map(|(p, _)| (p.truncate() - at).length()).fold(0.0, f64::max);
+                // (its reach, or one of the new ends inside it)
+                let inside = d < r * 0.85 || mine.iter().any(|e| (*e - at).length() < r * 0.85);
+                if r > 0.0 && inside && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, *k, o.id));
+                }
+            }
+        }
+        let (_, k, id) = best?;
+        let file = doc.object(k, id)?.file.clone();
+        let (abs, helpers) = plate_helpers(content, assets, &file)?;
+        let pts = selection::helper_points(doc, k, id, abs, &helpers);
+        let mut held: Vec<crate::junction::Arm> = Vec::new();
+        for a in selection::arms_of(doc, &pts) {
+            if let Some((ak, sid, at_end)) = selection::free_end_at(doc, a.pos.truncate()) {
+                if !held.iter().any(|x| x.id == sid && x.at_end == at_end) {
+                    held.push(crate::junction::Arm { key: ak, id: sid, at_end });
+                }
+            }
+        }
+        Some((k, id, held))
     }
 
     /// The junction plates standing in a place asked to be left empty (`osm_empty`) taken
