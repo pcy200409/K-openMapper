@@ -16,6 +16,7 @@ impl Editor {
         // (the face of an object, or the edge of a road, under the cursor: where a spline's end
         // goes if it is laid on it. Only the roads tool draws it, but any tool snaps to it.)
         self.surface = if self.snap_surface && !self.hover_ground_only { self.surface_hit(assets, o, d, g) } else { None };
+        self.poly_hover_update(assets);
         if self.hover_ground_only {
             return;
         }
@@ -113,6 +114,7 @@ impl Editor {
         self.cursor_in_view = true;
         // (no ray is given: there is no face to read under the cursor)
         self.surface = None;
+        self.poly_hover_update(assets);
         match self.acts_as() {
             Tool::Roads => self.plan_road(assets),
             Tool::Objects => self.plan_object(assets, _lib),

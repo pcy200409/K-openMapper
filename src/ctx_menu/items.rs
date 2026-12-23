@@ -150,7 +150,9 @@ pub enum Do {
     /// Buildings lined along the road, or (true) the last lining drawn again.
     FillStreet(bool),
     /// A surface of this kind over the ground the roads close in round the click.
-    FillSurface(crate::editor::surface_fill::SurfaceKind),
+    FillSurface(crate::editor::surface_fill::Look),
+    /// A surface of this look drawn corner by corner.
+    DrawSurface(crate::editor::surface_fill::Look),
     SplineEditor(String),
     CopyProfile(String),
     // several
@@ -216,7 +218,7 @@ impl Do {
             Do::EvenSlope => Icon::Slope,
             Do::LayOnGround => Icon::Ground,
             Do::FillStreet(_) => Icon::Building,
-            Do::FillSurface(_) => Icon::Texture,
+            Do::FillSurface(_) | Do::DrawSurface(_) => Icon::Texture,
             Do::CompleteTo => Icon::Complete,
             Do::PolygonFromSplines => Icon::Line,
             Do::AiPathsObject => Icon::Route,
@@ -292,7 +294,7 @@ impl Do {
             Do::LayOnGround => tr("Lay on the ground", "Положить на землю").into(),
             Do::FillStreet(false) => tr("Buildings along the road", "Здания вдоль дороги").into(),
             Do::FillStreet(true) => tr("Buildings along the road: pick again", "Здания вдоль дороги: выбрать заново").into(),
-            Do::FillSurface(k) => k.label().into(),
+            Do::FillSurface(k) | Do::DrawSurface(k) => k.label.clone(),
             Do::CompleteTo => tr("Complete to", "Достроить до").into(),
             Do::PolygonFromSplines => tr("From the selected splines", "По выделенным сплайнам").into(),
             Do::AiPathsObject => tr("AI paths object from the splines", "Объект путей ИИ из сплайнов").into(),
@@ -401,6 +403,7 @@ impl Do {
             Do::LayOnGround => crate::ui_edit::lay_help(),
             Do::FillStreet(false) => tr("Both sides lined with buildings such a street has (shops on a main road, houses in a lane), the Korean packs first, clear of the roads, junctions and buildings there are", "Обе стороны застраиваются зданиями, какие бывают на такой улице (магазины у главной дороги, дома в переулке), сначала корейские наборы, не задевая дорог, перекрёстков и зданий"),
             Do::FillStreet(true) => tr("The last buildings along the road taken away and others put in their place", "Последние здания вдоль дороги убираются, на их место ставятся другие"),
+            Do::DrawSurface(_) => tr("Click its corners as for a polygon: a corner near a road's edge holds to it, two on one edge follow its bends, and what runs over a road is cut back to its edge", "Кликайте углы, как у многоугольника: угол у края дороги пристаёт к нему, два на одном крае идут по его изгибам, а заходящее на дорогу обрезается по её краю"),
             Do::FillSurface(_) => tr("All the ground the roads close in round the click covered with it, up to the roads' edges and on the ground: an object of its own", "Вся земля, которую дороги замыкают вокруг клика, покрывается этим до краёв дорог и по земле: отдельный объект"),
             Do::CompleteTo => crate::complete::help(),
             Do::PolygonFromSplines => tr("A flat polygon object inside the selected splines (a square, a car park)", "Плоский многоугольник внутри выделенных сплайнов (площадь, парковка)"),
@@ -499,6 +502,8 @@ pub struct Facts {
     pub tile_changed: bool,
     /// The last "Buildings along the road" can be drawn again.
     pub fill_again: bool,
+    /// The pictures the roads round the click are drawn with, for a surface.
+    pub looks: Vec<crate::editor::surface_fill::Look>,
 }
 
 impl Facts {
@@ -532,6 +537,7 @@ impl Facts {
             recent: Vec::new(),
             tile_changed: false,
             fill_again: ed.can_fill_street_again(),
+            looks: Vec::new(),
         };
         // (what the catalogue has chosen goes first, then the last used, each once)
         for r in ed.object_type.iter().chain(recent.iter()) {
@@ -709,7 +715,13 @@ pub fn items(t: &Target, f: &Facts) -> Vec<Item> {
                 tr("Fill the ground between the roads", "Заполнить землю между дорогами"),
                 Icon::Texture,
                 tr("The ground the roads close in round the click covered with grass, paving blocks, gravel… up to their edges", "Земля, которую дороги замыкают вокруг клика, покрывается травой, плиткой, гравием… до их краёв"),
-                crate::editor::surface_fill::SurfaceKind::ALL.iter().map(|k| on(Do::FillSurface(*k), if f.assets { None } else { Some(tr("The models are not loaded yet", "Модели ещё не загружены")) })).collect(),
+                surface_items(f, Do::FillSurface),
+            ));
+            v.push(Item::Sub(
+                tr("Draw a surface", "Нарисовать поверхность"),
+                Icon::Polygon,
+                tr("A surface clicked out corner by corner, held to the road edges and laid on the ground: grass, paving blocks, the roads' own pictures…", "Поверхность, кликнутая по углам, пристающая к краям дорог и лежащая по земле: трава, плитка, картинки самих дорог…"),
+                surface_items(f, Do::DrawSurface),
             ));
             v.push(Item::Sep);
             view_block(&mut v);
@@ -844,4 +856,15 @@ pub fn flat(items: &[Item]) -> Vec<(Do, Option<&'static str>)> {
         }
     }
     out
+}
+
+/// The surfaces offered: the kinds, then the pictures of the roads round the click.
+fn surface_items(f: &Facts, make: fn(crate::editor::surface_fill::Look) -> Do) -> Vec<Item> {
+    let why = if f.assets { None } else { Some(tr("The models are not loaded yet", "Модели ещё не загружены")) };
+    let mut v: Vec<Item> = crate::editor::surface_fill::SurfaceKind::ALL.iter().map(|k| on(make(crate::editor::surface_fill::Look::kind(*k)), why)).collect();
+    if !f.looks.is_empty() {
+        v.push(Item::Sep);
+        v.extend(f.looks.iter().map(|l| on(make(l.clone()), why)));
+    }
+    v
 }

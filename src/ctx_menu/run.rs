@@ -246,11 +246,12 @@ pub fn run(d: &Do, t: Target, at: Option<DVec3>, r: &mut Run) {
                 r.actions.push(Action::UsedAsset(rel.clone()));
             }
         }
-        Do::FillSurface(kind) => {
+        Do::FillSurface(look) => {
             if let Some(g) = at {
-                r.actions.push(Action::Mesh(crate::ui_mesh::MeshAction::FillSurface(g.truncate(), *kind)));
+                r.actions.push(Action::Mesh(crate::ui_mesh::MeshAction::FillSurface(g.truncate(), look.clone())));
             }
         }
+        Do::DrawSurface(look) => r.actions.push(Action::Mesh(crate::ui_mesh::MeshAction::SurfaceDraw(look.clone()))),
         Do::Level(radius) => {
             if let Some(g) = at {
                 ed.level_round(g.truncate(), *radius as f64);

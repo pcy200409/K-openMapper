@@ -133,6 +133,23 @@ impl Server {
         self.assets.spline_wait(rel, 15_000).map(|_| ()).ok_or_else(|| format!("{rel} could not be read"))
     }
 
+    /// Every road's and junction plate's model read, as the window has them by the time a
+    /// person clicks: the walls a surface is laid up to.
+    fn wait_surface_walls(&mut self) {
+        let (splines, plates): (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) = self.ed.doc.as_ref().map_or_else(Default::default, |d| {
+            (
+                d.tiles.values().flat_map(|t| t.tile.splines.iter().filter(|s| !s.deleted).map(|s| s.file.clone())).collect(),
+                d.tiles.values().flat_map(|t| t.tile.objects.iter().filter(|o| crate::editor::is_own_junction(&o.file)).map(|o| o.file.clone())).collect(),
+            )
+        });
+        for f in &splines {
+            let _ = self.wait_spline(f);
+        }
+        for f in &plates {
+            let _ = self.wait_object(f);
+        }
+    }
+
     fn wait_object(&mut self, rel: &str) -> Result<(), String> {
         self.assets.object_wait(rel, 15_000).map(|_| ()).ok_or_else(|| format!("{rel} could not be read"))
     }
@@ -389,24 +406,44 @@ impl Server {
             "level_under_objects" => said = json!(e.level_under_objects(&mut self.assets)),
             "fill_surface" => {
                 let at = self.point(c.0.get("at").ok_or("`at` is needed: a point on the ground between the roads")?)?;
-                let kind = crate::editor::surface_fill::SurfaceKind::from_key(c.str("kind").unwrap_or("grass")).ok_or("`kind`: grass, paving, gravel, dirt, sand, concrete or asphalt")?;
+                let kind = c.str("kind").unwrap_or("grass").to_string();
                 let roots = self.roots.clone();
-                // (the walls' models read first, as the window has them by the time a person
-                // clicks: every road and junction plate there is)
-                let (splines, plates): (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) = self.ed.doc.as_ref().map_or_else(Default::default, |d| {
-                    (
-                        d.tiles.values().flat_map(|t| t.tile.splines.iter().filter(|s| !s.deleted).map(|s| s.file.clone())).collect(),
-                        d.tiles.values().flat_map(|t| t.tile.objects.iter().filter(|o| crate::editor::is_own_junction(&o.file)).map(|o| o.file.clone())).collect(),
-                    )
-                });
-                for f in &splines {
-                    let _ = self.wait_spline(f);
-                }
-                for f in &plates {
-                    let _ = self.wait_object(f);
-                }
-                let sel = self.ed.fill_surface(&mut self.assets, &roots, at, kind)?;
+                self.wait_surface_walls();
+                let sel = self.ed.fill_surface(&mut self.assets, &roots, at, &kind)?;
                 said = json!(format!("{sel:?}"));
+            }
+            "surface_looks" => {
+                let at = self.point(c.0.get("at").ok_or("`at` is needed")?)?;
+                self.wait_surface_walls();
+                let looks = crate::editor::surface_fill::Look::all(&self.ed.spline_looks(&mut self.assets, at));
+                said = json!(looks.iter().map(|l| json!({"kind": l.key, "label": l.label})).collect::<Vec<_>>());
+            }
+            "draw_surface" => {
+                let pts = self.points(c, "points")?;
+                let kind = c.str("kind").unwrap_or("grass").to_string();
+                let roots = self.roots.clone();
+                self.wait_surface_walls();
+                // (as a person draws it: the corners clicked, held by the road edges near them)
+                self.ed.set_tool(crate::editor::Tool::Objects);
+                self.ed.plant_brush = false;
+                self.ed.poly_pts.clear();
+                self.ed.poly_edges.clear();
+                self.ed.poly_draw = true;
+                self.ed.poly_look = Some(crate::editor::surface_fill::Look { key: kind.clone(), label: kind.clone() });
+                let mut held = 0;
+                for p in &pts {
+                    self.click_at(*p, false);
+                    held += self.ed.poly_edges.last().map_or(0, |e| e.is_some() as usize);
+                }
+                // (Enter, if the last click did not close it on the first corner)
+                if !self.ed.poly_pts.is_empty() {
+                    self.ed.confirm_road(&mut self.assets, &self.lib);
+                }
+                self.ed.poly_draw = false;
+                self.ed.poly_look = None;
+                let (ring, look) = self.ed.surface_request.take().ok_or("the corners made no outline (three are needed)")?;
+                let sel = self.ed.draw_surface(&mut self.assets, &roots, &ring, &look.key)?;
+                said = json!({"selected": format!("{sel:?}"), "corners_on_road_edges": held, "outline_points": ring.len()});
             }
             "fill_street" | "fill_street_again" => said = json!(e.fill_street_selected(&mut self.assets, lib, None, name == "fill_street_again")),
             "align_to_roads" => said = json!(e.align_to_roads()),

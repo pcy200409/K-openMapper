@@ -121,7 +121,9 @@ pub enum MeshAction {
     PolygonDraw,
     PolygonFromSplines,
     /// A surface over the ground the roads close in round a point.
-    FillSurface(glam::DVec2, crate::editor::surface_fill::SurfaceKind),
+    FillSurface(glam::DVec2, crate::editor::surface_fill::Look),
+    /// Corners clicked out for a surface of this look (as a polygon, held by road edges).
+    SurfaceDraw(crate::editor::surface_fill::Look),
 }
 
 use crate::editable::{Lamp, Light, LightKind, When};

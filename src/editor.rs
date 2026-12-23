@@ -820,6 +820,17 @@ pub struct Editor {
     pub poly_pts: Vec<DVec3>,
     pub poly_settings: crate::makers::Settings,
     pub poly_request: Option<Vec<DVec3>>,
+    /// The polygon is a surface of this look (Draw a surface): its corners take hold of the
+    /// road edges near them (`poly_edges`, one for each corner), it follows an edge's bends
+    /// between two corners on it, and it is cut back to the roads' edges.
+    pub poly_look: Option<surface_fill::Look>,
+    pub poly_edges: Vec<Option<surface_fill::EdgeRef>>,
+    /// Where the next corner of the surface goes, and the edge it holds there.
+    pub poly_hover: Option<(DVec3, Option<surface_fill::EdgeRef>)>,
+    /// A finished surface outline waiting for the app to lay it.
+    pub surface_request: Option<(Vec<DVec2>, surface_fill::Look)>,
+    /// The pictures of the roads offered in the menu, read once for the place clicked.
+    pub looks_cache: Option<(DVec2, Vec<surface_fill::Look>)>,
     /// The camera's distance at the last frame (how near a click must come to a corner).
     view_distance: std::cell::Cell<f64>,
     plant_rng: crate::plants::Rng,
@@ -1075,6 +1086,11 @@ impl Default for Editor {
             poly_pts: Vec::new(),
             poly_settings: crate::makers::Settings::default(),
             poly_request: None,
+            poly_look: None,
+            poly_edges: Vec::new(),
+            poly_hover: None,
+            surface_request: None,
+            looks_cache: None,
             view_distance: std::cell::Cell::new(100.0),
             plant_rng: crate::plants::Rng::new(0x5eed),
             street_fill_last: None,
@@ -1744,6 +1760,9 @@ impl Editor {
         self.plant_outline.clear();
         self.poly_draw = false;
         self.poly_pts.clear();
+        self.poly_edges.clear();
+        self.poly_look = None;
+        self.poly_hover = None;
         self.ramp_start = None;
         self.terrain_x.picking_height = false;
         self.water_pts.clear();
