@@ -387,6 +387,27 @@ impl Server {
             "continue_spline" => said = json!(e.continue_spline()),
             "parallel_copy" => e.parallel_copy(c.f64("distance").ok_or("`distance` is needed (m, + right)")?),
             "level_under_objects" => said = json!(e.level_under_objects(&mut self.assets)),
+            "fill_surface" => {
+                let at = self.point(c.0.get("at").ok_or("`at` is needed: a point on the ground between the roads")?)?;
+                let kind = crate::editor::surface_fill::SurfaceKind::from_key(c.str("kind").unwrap_or("grass")).ok_or("`kind`: grass, paving, gravel, dirt, sand, concrete or asphalt")?;
+                let roots = self.roots.clone();
+                // (the walls' models read first, as the window has them by the time a person
+                // clicks: every road and junction plate there is)
+                let (splines, plates): (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) = self.ed.doc.as_ref().map_or_else(Default::default, |d| {
+                    (
+                        d.tiles.values().flat_map(|t| t.tile.splines.iter().filter(|s| !s.deleted).map(|s| s.file.clone())).collect(),
+                        d.tiles.values().flat_map(|t| t.tile.objects.iter().filter(|o| crate::editor::is_own_junction(&o.file)).map(|o| o.file.clone())).collect(),
+                    )
+                });
+                for f in &splines {
+                    let _ = self.wait_spline(f);
+                }
+                for f in &plates {
+                    let _ = self.wait_object(f);
+                }
+                let sel = self.ed.fill_surface(&mut self.assets, &roots, at, kind)?;
+                said = json!(format!("{sel:?}"));
+            }
             "fill_street" | "fill_street_again" => said = json!(e.fill_street_selected(&mut self.assets, lib, None, name == "fill_street_again")),
             "align_to_roads" => said = json!(e.align_to_roads()),
             "turn_objects" => e.turn_objects(c.bool("random").unwrap_or(true)),

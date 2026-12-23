@@ -2014,6 +2014,7 @@ mod ring;
 mod road_edits;
 mod walk_ends;
 pub(crate) mod street_fill;
+pub(crate) mod surface_fill;
 
 mod terrain;
 mod terrain_tools;

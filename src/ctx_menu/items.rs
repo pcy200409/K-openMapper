@@ -149,6 +149,8 @@ pub enum Do {
     BayHere,
     /// Buildings lined along the road, or (true) the last lining drawn again.
     FillStreet(bool),
+    /// A surface of this kind over the ground the roads close in round the click.
+    FillSurface(crate::editor::surface_fill::SurfaceKind),
     SplineEditor(String),
     CopyProfile(String),
     // several
@@ -214,6 +216,7 @@ impl Do {
             Do::EvenSlope => Icon::Slope,
             Do::LayOnGround => Icon::Ground,
             Do::FillStreet(_) => Icon::Building,
+            Do::FillSurface(_) => Icon::Texture,
             Do::CompleteTo => Icon::Complete,
             Do::PolygonFromSplines => Icon::Line,
             Do::AiPathsObject => Icon::Route,
@@ -289,6 +292,7 @@ impl Do {
             Do::LayOnGround => tr("Lay on the ground", "Положить на землю").into(),
             Do::FillStreet(false) => tr("Buildings along the road", "Здания вдоль дороги").into(),
             Do::FillStreet(true) => tr("Buildings along the road: pick again", "Здания вдоль дороги: выбрать заново").into(),
+            Do::FillSurface(k) => k.label().into(),
             Do::CompleteTo => tr("Complete to", "Достроить до").into(),
             Do::PolygonFromSplines => tr("From the selected splines", "По выделенным сплайнам").into(),
             Do::AiPathsObject => tr("AI paths object from the splines", "Объект путей ИИ из сплайнов").into(),
@@ -397,6 +401,7 @@ impl Do {
             Do::LayOnGround => crate::ui_edit::lay_help(),
             Do::FillStreet(false) => tr("Both sides lined with buildings such a street has (shops on a main road, houses in a lane), the Korean packs first, clear of the roads, junctions and buildings there are", "Обе стороны застраиваются зданиями, какие бывают на такой улице (магазины у главной дороги, дома в переулке), сначала корейские наборы, не задевая дорог, перекрёстков и зданий"),
             Do::FillStreet(true) => tr("The last buildings along the road taken away and others put in their place", "Последние здания вдоль дороги убираются, на их место ставятся другие"),
+            Do::FillSurface(_) => tr("All the ground the roads close in round the click covered with it, up to the roads' edges and on the ground: an object of its own", "Вся земля, которую дороги замыкают вокруг клика, покрывается этим до краёв дорог и по земле: отдельный объект"),
             Do::CompleteTo => crate::complete::help(),
             Do::PolygonFromSplines => tr("A flat polygon object inside the selected splines (a square, a car park)", "Плоский многоугольник внутри выделенных сплайнов (площадь, парковка)"),
             Do::AiPathsObject => tr("The lanes of the selected splines (invisible AI splines or whole roads) become the [path]s of one object of their own, an AI cube, saved as a standalone .sco and opened in the crossing editor", "Полосы выделенных сплайнов (невидимых сплайнов ИИ или целых дорог) становятся путями [path] отдельного объекта (куба ИИ), сохраняются как самостоятельный .sco и открываются в редакторе перекрёстков"),
@@ -700,6 +705,12 @@ pub fn items(t: &Target, f: &Facts) -> Vec<Item> {
             v.push(Item::Sub(tr("Level the ground here", "Выровнять землю здесь"), Icon::Flatten, tr("The ground round the click made level, this far out", "Земля вокруг клика выравнивается, на таком расстоянии"), LEVEL_SIZES.iter().map(|r| ok(Do::Level(*r))).collect()));
             v.push(ok(Do::Measure));
             v.push(ok(Do::DrawPolygon));
+            v.push(Item::Sub(
+                tr("Fill the ground between the roads", "Заполнить землю между дорогами"),
+                Icon::Texture,
+                tr("The ground the roads close in round the click covered with grass, paving blocks, gravel… up to their edges", "Земля, которую дороги замыкают вокруг клика, покрывается травой, плиткой, гравием… до их краёв"),
+                crate::editor::surface_fill::SurfaceKind::ALL.iter().map(|k| on(Do::FillSurface(*k), if f.assets { None } else { Some(tr("The models are not loaded yet", "Модели ещё не загружены")) })).collect(),
+            ));
             v.push(Item::Sep);
             view_block(&mut v);
             v.push(Item::Sub(

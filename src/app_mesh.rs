@@ -448,6 +448,12 @@ impl App {
                     let pts = self.spline_outline()?;
                     self.make_polygon(&pts)?;
                 }
+                MeshAction::FillSurface(at, kind) => {
+                    if let Some(assets) = self.assets.as_mut() {
+                        self.ed.fill_surface(assets, &roots, at, kind).map_err(|e| anyhow::anyhow!("{e}"))?;
+                        self.lib.start_scan(&roots);
+                    }
+                }
             }
             Ok(())
         })();

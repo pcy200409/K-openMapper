@@ -6098,3 +6098,16 @@ Both sides lined with buildings such a street has (shops on a main road, houses 
 The last buildings along the road taken away and others put in their place	방금 채운 길가 건물을 지우고 다른 건물로 다시 놓습니다
 No room by the road, or no building models	길가에 빈자리가 없거나 건물 모델이 없습니다
 Buildings put along the road:	길가에 놓은 건물:
+Paving blocks	보도블록
+Sand	모래
+That is a road: click on the ground between the roads	도로 위입니다: 도로 사이 땅을 클릭하세요
+The roads do not close the ground in there (or it is more than 600 m across)	이곳은 도로로 닫혀 있지 않습니다 (또는 600m보다 넓습니다)
+No ground to fill there	채울 땅이 없습니다
+The surface lies outside the map	면이 맵 밖에 있습니다
+Fill a surface	면 채우기
+Surface laid:	면을 깔았습니다:
+Fill the ground between the roads	도로 사이 땅 채우기
+The ground the roads close in round the click covered with grass, paving blocks, gravel… up to their edges	클릭한 곳을 둘러싼 도로 안쪽 땅을 도로 가장자리까지 잔디·보도블록·자갈 등으로 덮습니다
+All the ground the roads close in round the click covered with it, up to the roads' edges and on the ground: an object of its own	클릭한 곳을 둘러싼 도로 안쪽 땅 전체를 도로 가장자리까지 지형에 맞춰 덮습니다(별도 오브젝트 하나)
+Lawn	잔디
+Concrete slabs	콘크리트
