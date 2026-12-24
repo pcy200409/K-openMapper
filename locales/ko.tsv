@@ -6154,3 +6154,32 @@ lanes and one-way streets from OpenStreetMap	차로수·일방: OpenStreetMap
 From the node-link…	표준노드링크에서…
 South Korea's national standard node-link (its.go.kr, its zip, folder or MOCT_LINK.shp): the roads' lanes and one-way streets as it has them, OpenStreetMap's shapes and junctions kept	국가 표준노드링크(its.go.kr 의 zip·폴더·MOCT_LINK.shp): 도로 차로수와 일방통행을 노드링크대로. 도로 모양과 교차로는 OpenStreetMap 그대로
 The national standard node-link (zip or MOCT_LINK.shp)	국가 표준노드링크 (zip 또는 MOCT_LINK.shp)
+Buildings along the road	길가 건물 채우기
+Buildings along the road: pick again	길가 건물 다시 뽑기
+Both sides lined with buildings such a street has (shops on a main road, houses in a lane), the Korean packs first, clear of the roads, junctions and buildings there are	길 양쪽에 그 길에 어울리는 건물을 늘어놓습니다(큰길은 상가, 골목은 주택). 한국형 팩을 먼저 쓰고, 도로·교차로·있는 건물은 피합니다
+The last buildings along the road taken away and others put in their place	방금 채운 길가 건물을 지우고 다른 건물로 다시 놓습니다
+No room by the road, or no building models	길가에 빈자리가 없거나 건물 모델이 없습니다
+Buildings put along the road:	길가에 놓은 건물:
+Paving blocks	보도블록
+Sand	모래
+That is a road: click on the ground between the roads	도로 위입니다: 도로 사이 땅을 클릭하세요
+The roads do not close the ground in there (or it is more than 600 m across)	이곳은 도로로 닫혀 있지 않습니다 (또는 600m보다 넓습니다)
+No ground to fill there	채울 땅이 없습니다
+The surface lies outside the map	면이 맵 밖에 있습니다
+Fill a surface	면 채우기
+Surface laid:	면을 깔았습니다:
+Fill the ground between the roads	도로 사이 땅 채우기
+The ground the roads close in round the click covered with grass, paving blocks, gravel… up to their edges	클릭한 곳을 둘러싼 도로 안쪽 땅을 도로 가장자리까지 잔디·보도블록·자갈 등으로 덮습니다
+All the ground the roads close in round the click covered with it, up to the roads' edges and on the ground: an object of its own	클릭한 곳을 둘러싼 도로 안쪽 땅 전체를 도로 가장자리까지 지형에 맞춰 덮습니다(별도 오브젝트 하나)
+Lawn	잔디
+Concrete slabs	콘크리트
+No such surface	그런 면이 없습니다
+Nothing is left of it off the roads	도로를 빼면 남는 땅이 없습니다
+Draw a surface	면 그리기
+Draw a surface:	면 그리기:
+on the road's edge	도로 끝에 붙음
+on the corner of road edges	도로 끝 모서리에 붙음
+first corner or Enter: lay it, Esc: take a corner back	첫 점 또는 Enter: 깔기, Esc: 점 하나 취소
+click its corners (on a road's edge they hold to it); the first corner or Enter lays it	점을 하나씩 찍으세요(도로 끝 가까이 찍으면 끝선에 붙습니다). 첫 점을 다시 누르거나 Enter로 깝니다
+Click its corners as for a polygon: a corner near a road's edge holds to it, two on one edge follow its bends, and what runs over a road is cut back to its edge	다각형처럼 점을 찍습니다. 도로 끝 가까이 찍은 점은 끝선에 붙고, 같은 끝선 위 두 점 사이는 커브를 따라 휘며, 도로에 걸친 부분은 도로 끝에서 잘립니다
+A surface clicked out corner by corner, held to the road edges and laid on the ground: grass, paving blocks, the roads' own pictures…	점을 하나씩 찍어 그리는 면입니다. 도로 끝에 붙고 지형을 따라 깔립니다: 잔디, 보도블록, 도로에 쓰인 그림…

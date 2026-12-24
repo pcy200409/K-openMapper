@@ -5929,3 +5929,59 @@ fn a_footpath_too_sharp_to_bend_goes_straight() {
     ed.left_press(&mut assets, &lib, false);
     assert_eq!(ed.doc.as_ref().unwrap().tiles[&(0, 0)].tile.splines.len(), 1, "the footpath was not built");
 }
+
+/// "Buildings along the road" lines both sides of a town street with shops and houses, each
+/// its front to the road, clear of the road and of one another, and leaves alone what stands
+/// there (a building put in first keeps its place, the fill goes round it).
+#[test]
+fn a_street_is_lined_with_buildings_clear_of_the_road_and_what_stands_there() {
+    use crate::editor::street_fill::{corners, overlap};
+    let pt = |x: f32, z: f32| omsi_scenery::SplineProfilePoint { x, z, ..Default::default() };
+    // (a town street 12 m wide: half width 6)
+    let road = crate::assets::SplineModel {
+        def: omsi_scenery::Spline { profiles: vec![omsi_scenery::SplineProfile { texture: 0, points: vec![pt(-6.0, 0.0), pt(6.0, 0.0)] }], paths: vec![Default::default()], ..Default::default() },
+        materials: Vec::new(),
+        half_width: 6.0,
+    };
+    let block = |w: f32, d: f32, h: f32| crate::assets::ObjectModel { lo: Vec3::new(-w * 0.5, -d * 0.5, 0.0), hi: Vec3::new(w * 0.5, d * 0.5, h), ..Default::default() };
+    // (the packs' files on disk, so their pictures are checked: none missing)
+    let root = std::env::temp_dir().join("openmapper-street-fill");
+    let dir = root.join("Sceneryobjects").join("KOR_Test");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["sangga1.sco", "house1.sco"] {
+        std::fs::write(dir.join(f), "[visible_object]\n").unwrap();
+    }
+    let mut doc = flat_map(1);
+    // (the street north from (100, 50), 120 m; a building there already, east of it at y 110)
+    add_spline(&mut doc, (0, 0), 1, 100.0, 50.0, 0.0, 120.0, 0, 0);
+    add_object(&mut doc, (0, 0), 2, 114.0, 110.0);
+    let mut ed = Editor::default();
+    ed.open(doc);
+    let mut assets = Assets::new(root.clone(), root.clone());
+    assets.splines.insert("splines\\road.sli".into(), crate::assets::Slot::Ready(std::sync::Arc::new(road)));
+    assets.objects.insert("sceneryobjects\\x.sco".into(), crate::assets::Slot::Ready(std::sync::Arc::new(block(10.0, 10.0, 8.0))));
+    assets.objects.insert("sceneryobjects\\kor_test\\sangga1.sco".into(), crate::assets::Slot::Ready(std::sync::Arc::new(block(12.0, 14.0, 9.0))));
+    assets.objects.insert("sceneryobjects\\kor_test\\house1.sco".into(), crate::assets::Slot::Ready(std::sync::Arc::new(block(10.0, 9.0, 6.0))));
+    let tiers = vec![vec!["Sceneryobjects\\KOR_Test\\sangga1.sco".to_string(), "Sceneryobjects\\KOR_Test\\house1.sco".to_string()]];
+    let n = ed.fill_street(&mut assets, &[((0, 0), 1)], &tiers, 7);
+    assert!(n >= 8, "both sides lined: {n}");
+    let doc = ed.doc.as_ref().unwrap();
+    let there = corners(DVec2::new(114.0, 110.0), 0.0, 10.0, 10.0);
+    let mut plans = Vec::new();
+    for o in doc.tiles[&(0, 0)].tile.objects.iter().filter(|o| o.id != 2) {
+        let (w, d) = if o.file.contains("sangga") { (12.0, 14.0) } else { (10.0, 9.0) };
+        let q = corners(DVec2::new(o.pos[0], o.pos[1]), o.rot[0], w, d);
+        // (its front to the road: east of it facing west, west of it facing east)
+        let east = o.pos[0] > 100.0;
+        assert!((o.rot[0] - if east { 270.0 } else { 90.0 }).abs() < 1.0, "{} faces {}", o.file, o.rot[0]);
+        // (clear of the road and half a metre more)
+        assert!(q.iter().all(|p| (p.x - 100.0).abs() > 6.5), "{} on the road: {q:?}", o.file);
+        assert!(!overlap(&q, &there), "{} on the building there", o.file);
+        assert!(plans.iter().all(|p: &[DVec2; 4]| !overlap(&q, p)), "{} on another", o.file);
+        plans.push(q);
+    }
+    assert!(plans.iter().any(|q| q[0].x > 100.0) && plans.iter().any(|q| q[0].x < 100.0), "both sides");
+    // (one undo takes it all back)
+    ed.undo();
+    assert_eq!(ed.doc.as_ref().unwrap().tiles[&(0, 0)].tile.objects.len(), 1);
+}

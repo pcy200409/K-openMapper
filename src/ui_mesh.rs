@@ -120,6 +120,10 @@ pub enum MeshAction {
     /// A polygon: click its corners on the map, or fill the outline the selected splines make.
     PolygonDraw,
     PolygonFromSplines,
+    /// A surface over the ground the roads close in round a point.
+    FillSurface(glam::DVec2, crate::editor::surface_fill::Look),
+    /// Corners clicked out for a surface of this look (as a polygon, held by road edges).
+    SurfaceDraw(crate::editor::surface_fill::Look),
 }
 
 use crate::editable::{Lamp, Light, LightKind, When};

@@ -521,6 +521,10 @@ impl Editor {
     /// Where a polygon's next corner goes: on the face or the road edge under the cursor when
     /// surface snapping is on, else on the ground.
     pub(super) fn poly_corner(&self) -> Option<DVec3> {
+        // (a surface's: on the road edge it is near)
+        if self.poly_look.is_some() {
+            return self.poly_hover.as_ref().map(|h| h.0).or(self.cursor);
+        }
         match (self.snap_surface, self.surface) {
             (true, Some(q)) => Some(q),
             _ => self.cursor,
@@ -534,7 +538,27 @@ impl Editor {
             return;
         }
         // (the mode stays on for the next one: Esc with no corners left ends it)
+        if let Some(look) = self.poly_look.clone() {
+            let ring = self.surface_outline(None, true);
+            self.poly_pts.clear();
+            self.poly_edges.clear();
+            self.surface_request = Some((ring, look));
+            return;
+        }
         self.poly_request = Some(std::mem::take(&mut self.poly_pts));
+    }
+
+    /// Where the next corner of a surface goes: on the road edge near the cursor, or the
+    /// corner two make, if one is.
+    pub(super) fn poly_hover_update(&mut self, assets: &mut Assets) {
+        self.poly_hover = None;
+        if !(self.tool == Tool::Objects && self.poly_draw && self.poly_look.is_some()) {
+            return;
+        }
+        let Some(c) = self.cursor else { return };
+        let within = self.close_radius().clamp(0.75, 6.0);
+        let (q, held) = self.surface_hold_near(assets, c.truncate(), within);
+        self.poly_hover = Some(if held.is_empty() { (c, held) } else { (q.extend(self.doc.as_ref().map_or(c.z, |d| d.ground(q))), held) });
     }
 
     pub(super) fn close_radius(&self) -> f64 {

@@ -22,7 +22,16 @@ const LISTED: usize = 30;
 pub fn show(ctx: &egui::Context, menu: &mut Option<ViewMenu>, r: &mut Run, recent: &[String]) {
     let Some(m) = *menu else { return };
     let t = Target::of(r.ed, m.hit, m.ground);
-    let facts = Facts::of(r.ed, r.lib, t, m.ground, recent, r.assets.is_some());
+    let mut facts = Facts::of(r.ed, r.lib, t, m.ground, recent, r.assets.is_some());
+    // (the roads' pictures round the click, read once for it)
+    if let (super::items::Target::Ground(..), Some(g), Some(a)) = (&t, m.ground, r.assets.as_deref_mut()) {
+        let here = g.truncate();
+        if r.ed.looks_cache.as_ref().map_or(true, |c| (c.0 - here).length() > 0.01) {
+            let looks = r.ed.spline_looks(a, here);
+            r.ed.looks_cache = Some((here, looks));
+        }
+        facts.looks = r.ed.looks_cache.as_ref().map(|c| c.1.clone()).unwrap_or_default();
+    }
     let list = items(&t, &facts);
     // (clicked on the ground with something selected: the selection's own menu is a submenu)
     let of_sel = match t {

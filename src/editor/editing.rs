@@ -441,6 +441,26 @@ impl Editor {
     /// What a drag of the handles or a sized operation has come to, for the status bar.
     pub fn drag_readout(&self) -> Option<String> {
         use crate::gizmo::Mode;
+        // (a surface being drawn: what of, the side to the cursor and the corner's angle)
+        if let (true, Some(look)) = (self.tool == Tool::Objects && self.poly_draw, &self.poly_look) {
+            let mut s = format!("{} {}", tr("Draw a surface:", "Рисуется поверхность:"), look.label);
+            if let (Some(last), Some(h)) = (self.poly_pts.last(), &self.poly_hover) {
+                let side = h.0.truncate() - last.truncate();
+                s += &format!(" · {:.1} m", side.length());
+                if self.poly_pts.len() >= 2 {
+                    let back = self.poly_pts[self.poly_pts.len() - 2].truncate() - last.truncate();
+                    if back.length() > 1e-6 && side.length() > 1e-6 {
+                        s += &format!(" · {:.0}°", back.angle_to(side).abs().to_degrees());
+                    }
+                }
+                match h.1.len() {
+                    0 => {}
+                    1 => s += &format!(" · {}", tr("on the road's edge", "на краю дороги")),
+                    _ => s += &format!(" · {}", tr("on the corner of road edges", "в углу краёв дорог")),
+                }
+            }
+            return Some(format!("{s} · {}", tr("first corner or Enter: lay it, Esc: take a corner back", "первый угол или Enter: уложить, Esc: убрать угол")));
+        }
         // (the grab: how far it has gone, and the keys that steer it)
         if let Some(g) = &self.grab {
             let axis = match g.axis_name() {

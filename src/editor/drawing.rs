@@ -369,7 +369,34 @@ impl Editor {
             }
         }
         // a polygon being clicked out, closed to the cursor
-        if self.tool == Tool::Objects && self.poly_draw {
+        if self.tool == Tool::Objects && self.poly_draw && self.poly_look.is_some() {
+            // (a surface: its outline along the road edges it follows, to the next corner)
+            let color = [1.0, 0.75, 0.3, 1.0];
+            let more = if self.cursor_in_view { self.poly_hover.as_ref().map(|h| (h.0.truncate(), h.1.clone())) } else { None };
+            let on = |p: DVec2| DVec3::new(p.x, p.y, doc.ground(p) + 0.15);
+            let outline = self.surface_outline(more.clone(), false);
+            for seg in outline.windows(2) {
+                line(&mut x.overlay, cam, on(seg[0]), on(seg[1]), w, color);
+            }
+            if outline.len() >= 3 {
+                let closing = self.surface_outline(more.clone(), true);
+                // (the side that closes it, as it would be laid)
+                let from = closing.iter().position(|p| *p == outline[outline.len() - 1]).unwrap_or(closing.len() - 1);
+                let mut tail: Vec<DVec2> = closing[from..].to_vec();
+                tail.push(closing[0]);
+                for seg in tail.windows(2) {
+                    line(&mut x.overlay, cam, on(seg[0]), on(seg[1]), w * 0.6, [color[0], color[1], color[2], 0.5]);
+                }
+            }
+            for (i, p) in self.poly_pts.iter().enumerate() {
+                disc(&mut x.overlay, cam, on(p.truncate()), dw * if i == 0 { 4.0 } else { 2.5 }, color);
+            }
+            // (the cursor held by a road edge: a ring there; by the corner of two, a bigger one)
+            if let Some((p, held)) = more.filter(|m| !m.1.is_empty()) {
+                let corner = held.len() > 1;
+                disc(&mut x.overlay, cam, on(p), dw * if corner { 4.5 } else { 3.0 }, if corner { [0.3, 0.9, 1.0, 1.0] } else { [0.3, 1.0, 0.5, 1.0] });
+            }
+        } else if self.tool == Tool::Objects && self.poly_draw {
             let color = [0.4, 0.8, 1.0, 1.0];
             let up = DVec3::new(0.0, 0.0, 0.1);
             let mut pts: Vec<DVec3> = self.poly_pts.clone();

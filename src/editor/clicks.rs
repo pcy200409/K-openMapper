@@ -271,6 +271,10 @@ impl Editor {
                     self.finish_polygon();
                 } else {
                     self.poly_pts.push(c);
+                    // (a surface's corner keeps the road edge it took hold of)
+                    let edge = self.poly_look.as_ref().and(self.poly_hover.as_ref()).map(|h| h.1.clone()).unwrap_or_default();
+                    self.poly_edges.resize(self.poly_pts.len() - 1, Vec::new());
+                    self.poly_edges.push(edge);
                 }
             }
             Tool::Objects if self.tool == Tool::Objects && self.plant_brush && (self.plant_area || self.plant_line) => {
@@ -491,7 +495,9 @@ impl Editor {
             Tool::Objects if self.poly_draw => {
                 if self.poly_pts.pop().is_none() {
                     self.poly_draw = false;
+                    self.poly_look = None;
                 }
+                self.poly_edges.truncate(self.poly_pts.len());
             }
             Tool::Objects if !self.plant_outline.is_empty() => {
                 self.plant_outline.pop();

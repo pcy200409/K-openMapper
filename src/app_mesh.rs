@@ -28,6 +28,14 @@ impl App {
                 self.ed.toast(e.to_string());
             }
         }
+        if let Some((ring, look)) = self.ed.surface_request.take() {
+            if let Some(assets) = self.assets.as_mut() {
+                match self.ed.draw_surface(assets, &roots, &ring, &look.key) {
+                    Ok(_) => self.lib.start_scan(&roots),
+                    Err(e) => self.ed.toast(e),
+                }
+            }
+        }
         // the object selected alone, if it is openMapper's
         let want: Option<(String, Sel)> = match (self.ed.selected, self.ed.selection().len()) {
             (Some(s @ Sel::Object(k, id)), 1) => self.ed.doc.as_ref().and_then(|d| d.object(k, id)).map(|o| (o.file.clone(), s)),
@@ -440,6 +448,8 @@ impl App {
                 MeshAction::SplinesToObject(replace) => self.splines_to_object(replace)?,
                 MeshAction::PolygonDraw => {
                     self.ed.set_tool(crate::editor::Tool::Objects);
+                    self.ed.poly_look = None;
+                    self.ed.poly_edges.clear();
                     self.ed.poly_pts.clear();
                     self.ed.poly_draw = true;
                     self.ed.toast(tr("Click the corners of the polygon; the first corner or Enter closes it", "Кликайте по углам многоугольника; первый угол или Enter замыкает его"));
@@ -447,6 +457,20 @@ impl App {
                 MeshAction::PolygonFromSplines => {
                     let pts = self.spline_outline()?;
                     self.make_polygon(&pts)?;
+                }
+                MeshAction::FillSurface(at, look) => {
+                    if let Some(assets) = self.assets.as_mut() {
+                        self.ed.fill_surface(assets, &roots, at, &look.key).map_err(|e| anyhow::anyhow!("{e}"))?;
+                        self.lib.start_scan(&roots);
+                    }
+                }
+                MeshAction::SurfaceDraw(look) => {
+                    self.ed.set_tool(crate::editor::Tool::Objects);
+                    self.ed.poly_pts.clear();
+                    self.ed.poly_edges.clear();
+                    self.ed.poly_draw = true;
+                    self.ed.toast(format!("{} {}: {}", tr("Draw a surface:", "Рисуется поверхность:"), look.label, tr("click its corners (on a road's edge they hold to it); the first corner or Enter lays it", "кликайте углы (у края дороги они к нему пристают); первый угол или Enter укладывает")));
+                    self.ed.poly_look = Some(look);
                 }
             }
             Ok(())

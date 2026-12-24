@@ -236,6 +236,12 @@ pub fn run(d: &Do, t: Target, at: Option<DVec3>, r: &mut Run) {
                 }
             }
         }
+        Do::FillStreet(again) => {
+            if let Some(a) = r.assets.as_deref_mut() {
+                let clicked = if let Target::Spline(k, id) = t { Some((k, id)) } else { None };
+                ed.fill_street_selected(a, lib, clicked, *again);
+            }
+        }
         Do::BayHere => {
             if let (Some(a), Some(g)) = (r.assets.as_deref_mut(), at) {
                 ed.bay_at(a, lib, g);
@@ -270,6 +276,12 @@ pub fn run(d: &Do, t: Target, at: Option<DVec3>, r: &mut Run) {
                 r.actions.push(Action::UsedAsset(rel.clone()));
             }
         }
+        Do::FillSurface(look) => {
+            if let Some(g) = at {
+                r.actions.push(Action::Mesh(crate::ui_mesh::MeshAction::FillSurface(g.truncate(), look.clone())));
+            }
+        }
+        Do::DrawSurface(look) => r.actions.push(Action::Mesh(crate::ui_mesh::MeshAction::SurfaceDraw(look.clone()))),
         Do::Level(radius) => {
             if let Some(g) = at {
                 ed.level_round(g.truncate(), *radius as f64);
