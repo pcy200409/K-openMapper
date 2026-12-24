@@ -430,10 +430,12 @@ impl Server {
                 self.ed.poly_edges.clear();
                 self.ed.poly_draw = true;
                 self.ed.poly_look = Some(crate::editor::surface_fill::Look { key: kind.clone(), label: kind.clone() });
-                let mut held = 0;
+                let (mut held, mut corners) = (0, 0);
                 for p in &pts {
                     self.click_at(*p, false);
-                    held += self.ed.poly_edges.last().map_or(0, |e| e.is_some() as usize);
+                    let n = self.ed.poly_edges.last().map_or(0, |e| e.len());
+                    held += (n > 0) as usize;
+                    corners += (n > 1) as usize;
                 }
                 // (Enter, if the last click did not close it on the first corner)
                 if !self.ed.poly_pts.is_empty() {
@@ -443,7 +445,7 @@ impl Server {
                 self.ed.poly_look = None;
                 let (ring, look) = self.ed.surface_request.take().ok_or("the corners made no outline (three are needed)")?;
                 let sel = self.ed.draw_surface(&mut self.assets, &roots, &ring, &look.key)?;
-                said = json!({"selected": format!("{sel:?}"), "corners_on_road_edges": held, "outline_points": ring.len()});
+                said = json!({"selected": format!("{sel:?}"), "corners_on_road_edges": held, "corners_on_edge_corners": corners, "outline_points": ring.len()});
             }
             "fill_street" | "fill_street_again" => said = json!(e.fill_street_selected(&mut self.assets, lib, None, name == "fill_street_again")),
             "align_to_roads" => said = json!(e.align_to_roads()),

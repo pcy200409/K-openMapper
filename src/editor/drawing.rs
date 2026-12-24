@@ -391,9 +391,10 @@ impl Editor {
             for (i, p) in self.poly_pts.iter().enumerate() {
                 disc(&mut x.overlay, cam, on(p.truncate()), dw * if i == 0 { 4.0 } else { 2.5 }, color);
             }
-            // (the cursor held by a road edge: a ring there)
-            if let Some((p, Some(_))) = more {
-                disc(&mut x.overlay, cam, on(p), dw * 3.0, [0.3, 1.0, 0.5, 1.0]);
+            // (the cursor held by a road edge: a ring there; by the corner of two, a bigger one)
+            if let Some((p, held)) = more.filter(|m| !m.1.is_empty()) {
+                let corner = held.len() > 1;
+                disc(&mut x.overlay, cam, on(p), dw * if corner { 4.5 } else { 3.0 }, if corner { [0.3, 0.9, 1.0, 1.0] } else { [0.3, 1.0, 0.5, 1.0] });
             }
         } else if self.tool == Tool::Objects && self.poly_draw {
             let color = [0.4, 0.8, 1.0, 1.0];

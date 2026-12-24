@@ -853,11 +853,11 @@ impl Editor {
         out
     }
 
-    /// The edge of a road (its drawn ribbon's side, footways and all) nearest `p`, `within`
-    /// m and less: where on it, and the point.
-    pub fn surface_edge_near(&self, assets: &mut Assets, p: DVec2, within: f64) -> Option<(EdgeRef, DVec2)> {
-        let doc = self.doc.as_ref()?;
-        let mut best: Option<(f64, EdgeRef, DVec2)> = None;
+    /// The edges of roads (their drawn ribbons' sides, footways and all) `within` m of `p`,
+    /// nearest first, the nearest place of each: where on it, and the point.
+    pub fn surface_edges_near(&self, assets: &mut Assets, p: DVec2, within: f64) -> Vec<(EdgeRef, DVec2)> {
+        let Some(doc) = self.doc.as_ref() else { return Vec::new() };
+        let mut all: Vec<(f64, EdgeRef, DVec2)> = Vec::new();
         for (k, t) in &doc.tiles {
             let org = tile_origin(*k);
             for sp in t.tile.splines.iter().filter(|s| !s.deleted) {
@@ -877,6 +877,7 @@ impl Editor {
                 let n = edge_steps(&c);
                 for x in [x0, x1] {
                     let at = |i: usize| omsi_geometry::skewed_point(&c, c.length * i as f64 / n as f64, x, 0.0).0.truncate();
+                    let mut best: Option<(f64, EdgeRef, DVec2)> = None;
                     let mut a = at(0);
                     for i in 1..=n {
                         let b = at(i);
@@ -890,10 +891,153 @@ impl Editor {
                         }
                         a = b;
                     }
+                    all.extend(best);
                 }
             }
         }
-        best.map(|b| (b.1, b.2))
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().map(|b| (b.1, b.2)).collect()
+    }
+
+    /// Where the next corner of a surface goes near `p`: on the corner two road edges make
+    /// by it (holding both), else on the edge nearest, else at `p` itself.
+    pub fn surface_hold_near(&self, assets: &mut Assets, p: DVec2, within: f64) -> (DVec2, Vec<EdgeRef>) {
+        let near = self.surface_edges_near(assets, p, within);
+        let mut corner: Option<(f64, DVec2, EdgeRef, EdgeRef)> = None;
+        for (i, a) in near.iter().take(6).enumerate() {
+            for b in near.iter().take(6).skip(i + 1) {
+                if self.one_edge(&a.0, &b.0) {
+                    continue;
+                }
+                if let Some((q, ea, eb)) = self.edge_crossing(&a.0, &b.0, p, within) {
+                    let d = (q - p).length();
+                    if corner.as_ref().map_or(true, |c| d < c.0) {
+                        corner = Some((d, q, ea, eb));
+                    }
+                }
+            }
+        }
+        match (corner, near.into_iter().next()) {
+            (Some((_, q, ea, eb)), _) => (q, vec![ea, eb]),
+            (None, Some((e, q))) => (q, vec![e]),
+            (None, None) => (p, Vec::new()),
+        }
+    }
+
+    /// Two places on one road edge: the same side of the same road, or of pieces joined on.
+    fn one_edge(&self, a: &EdgeRef, b: &EdgeRef) -> bool {
+        (a.tile, a.id) == (b.tile, b.id) || ((a.x - b.x).abs() <= 0.3 && self.edge_between(a, b).is_some())
+    }
+
+    /// The road edge `e` is on (its spline and the pieces joined on, a few each way) where it
+    /// comes within `radius` m of `centre`: runs of points, each with its place on the edge.
+    fn edge_runs(&self, e: &EdgeRef, centre: DVec2, radius: f64) -> Vec<Vec<(DVec2, EdgeRef)>> {
+        let Some(doc) = self.doc.as_ref() else { return Vec::new() };
+        let chain = Self::spline_chain(doc, e.tile, e.id);
+        let Some(i) = chain.iter().position(|c| *c == (e.tile, e.id)) else { return Vec::new() };
+        let mut out = Vec::new();
+        for &(k, id) in &chain[i.saturating_sub(3)..(i + 4).min(chain.len())] {
+            let Some(sp) = doc.spline(k, id) else { continue };
+            let c = omsi_geometry::SplineCurve::from_map(sp, tile_origin(k));
+            let n = edge_steps(&c);
+            let mut run = Vec::new();
+            for j in 0..=n {
+                let s = c.length * j as f64 / n as f64;
+                let q = omsi_geometry::skewed_point(&c, s, e.x, 0.0).0.truncate();
+                // (a step past the circle either side, so a crossing on its rim is not lost)
+                if (q - centre).length() <= radius + c.length / n as f64 {
+                    run.push((q, EdgeRef { tile: k, id, x: e.x, s }));
+                } else if run.len() > 1 {
+                    out.push(std::mem::take(&mut run));
+                } else {
+                    run.clear();
+                }
+            }
+            if run.len() > 1 {
+                out.push(run);
+            }
+        }
+        out
+    }
+
+    /// Where the road edges `a` and `b` are on cross, the crossing nearest `centre` and
+    /// `radius` m from it at most: the point, and the place on each edge.
+    pub fn edge_crossing(&self, a: &EdgeRef, b: &EdgeRef, centre: DVec2, radius: f64) -> Option<(DVec2, EdgeRef, EdgeRef)> {
+        let (ra, rb) = (self.edge_runs(a, centre, radius), self.edge_runs(b, centre, radius));
+        let mut best: Option<(f64, DVec2, EdgeRef, EdgeRef)> = None;
+        for sa in ra.iter().flat_map(|r| r.windows(2)) {
+            for sb in rb.iter().flat_map(|r| r.windows(2)) {
+                let Some((t, u)) = seg_cross(sa[0].0, sa[1].0, sb[0].0, sb[1].0) else { continue };
+                // (a corner turns: two pieces of one road meeting end to end, or edges running
+                // side by side, make none)
+                let (da, db) = ((sa[1].0 - sa[0].0).normalize_or_zero(), (sb[1].0 - sb[0].0).normalize_or_zero());
+                if da.perp_dot(db).abs() < 0.34 {
+                    continue;
+                }
+                let q = sa[0].0.lerp(sa[1].0, t);
+                let d = (q - centre).length();
+                if d <= radius && best.as_ref().map_or(true, |b| d < b.0) {
+                    let ea = EdgeRef { s: sa[0].1.s + (sa[1].1.s - sa[0].1.s) * t, ..sa[0].1.clone() };
+                    let eb = EdgeRef { s: sb[0].1.s + (sb[1].1.s - sb[0].1.s) * u, ..sb[0].1.clone() };
+                    best = Some((d, q, ea, eb));
+                }
+            }
+        }
+        best.map(|b| (b.1, b.2, b.3))
+    }
+
+    /// The points between two corners of a surface along the road edges they hold: round
+    /// the bends of the edge both are on; or, when they are on two edges that cross between
+    /// them, along the one to the corner the two make and along the other on from it. The
+    /// shortest way, if there are several; None: a straight side.
+    fn edge_link(&self, (pa, ea): &(DVec2, Vec<EdgeRef>), (pb, eb): &(DVec2, Vec<EdgeRef>)) -> Option<Vec<DVec2>> {
+        let length = |mid: &[DVec2]| {
+            let mut l = 0.0;
+            let mut at = *pa;
+            for q in mid.iter().chain(std::iter::once(pb)) {
+                l += (*q - at).length();
+                at = *q;
+            }
+            l
+        };
+        let mut best: Option<(f64, Vec<DVec2>)> = None;
+        let take = |mid: Vec<DVec2>, best: &mut Option<(f64, Vec<DVec2>)>| {
+            let l = length(&mid);
+            if best.as_ref().map_or(true, |b| l < b.0) {
+                *best = Some((l, mid));
+            }
+        };
+        for a in ea {
+            for b in eb {
+                if let Some(mid) = self.edge_between(a, b) {
+                    take(mid, &mut best);
+                }
+            }
+        }
+        if best.is_some() {
+            return best.map(|b| b.1);
+        }
+        // (two edges: where they cross, no further from either corner than the two are apart)
+        let d = (*pb - *pa).length();
+        if d < 0.5 {
+            return None;
+        }
+        for a in ea {
+            for b in eb {
+                if (a.tile, a.id) == (b.tile, b.id) {
+                    continue;
+                }
+                let Some((q, xa, xb)) = self.edge_crossing(a, b, (*pa + *pb) * 0.5, d) else { continue };
+                if (q - *pa).length() > d || (q - *pb).length() > d {
+                    continue;
+                }
+                let (Some(mut mid), Some(rest)) = (self.edge_between(a, &xa), self.edge_between(&xb, b)) else { continue };
+                mid.push(q);
+                mid.extend(rest);
+                take(mid, &mut best);
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// The points between two on the same road edge, following it round its bends, over
@@ -943,10 +1087,11 @@ impl Editor {
         Some(out)
     }
 
-    /// The outline of the surface being drawn: its corners, the bends of the road edges
-    /// between two on the same edge put in, and `more` after the last corner.
-    pub fn surface_outline(&self, more: Option<(DVec2, Option<EdgeRef>)>, closed: bool) -> Vec<DVec2> {
-        let mut c: Vec<(DVec2, Option<EdgeRef>)> = self.poly_pts.iter().zip(self.poly_edges.iter().chain(std::iter::repeat(&None))).map(|(p, e)| (p.truncate(), e.clone())).collect();
+    /// The outline of the surface being drawn: its corners, the road edges between two on
+    /// them put in (`edge_link`), and `more` after the last corner.
+    pub fn surface_outline(&self, more: Option<(DVec2, Vec<EdgeRef>)>, closed: bool) -> Vec<DVec2> {
+        let none = Vec::new();
+        let mut c: Vec<(DVec2, Vec<EdgeRef>)> = self.poly_pts.iter().zip(self.poly_edges.iter().chain(std::iter::repeat(&none))).map(|(p, e)| (p.truncate(), e.clone())).collect();
         if let Some(m) = more {
             c.push(m);
         }
@@ -958,10 +1103,8 @@ impl Editor {
                 break;
             }
             let j = (i + 1) % n;
-            if let (Some(a), Some(b)) = (&c[i].1, &c[j].1) {
-                if let Some(mid) = self.edge_between(a, b) {
-                    out.extend(mid);
-                }
+            if let Some(mid) = self.edge_link(&c[i], &c[j]) {
+                out.extend(mid);
             }
         }
         out
@@ -984,6 +1127,18 @@ fn edge_steps(c: &omsi_geometry::SplineCurve) -> usize {
     (c.length.max(turn / 5.0)).ceil().clamp(1.0, 2000.0) as usize
 }
 
+/// Where the segments `a`-`b` and `c`-`d` cross: how far along each (0..1); None: they do not.
+fn seg_cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<(f64, f64)> {
+    let (r, s) = (b - a, d - c);
+    let den = r.perp_dot(s);
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let t = (c - a).perp_dot(s) / den;
+    let u = (c - a).perp_dot(r) / den;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
+}
+
 /// The part of the convex polygon `p` east of `x` (`east`) or west of it.
 fn clip_x(p: &[DVec2], x: f64, east: bool) -> Vec<DVec2> {
     let keep = |q: DVec2| if east { q.x >= x } else { q.x <= x };
@@ -1004,6 +1159,15 @@ fn clip_x(p: &[DVec2], x: f64, east: bool) -> Vec<DVec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_crossing_sides_meet_where_they_cross_and_parallel_or_short_ones_do_not() {
+        let v = |x, y| DVec2::new(x, y);
+        let (t, u) = seg_cross(v(0.0, 0.0), v(10.0, 0.0), v(4.0, -2.0), v(4.0, 6.0)).unwrap();
+        assert!((t - 0.4).abs() < 1e-9 && (u - 0.25).abs() < 1e-9);
+        assert!(seg_cross(v(0.0, 0.0), v(10.0, 0.0), v(0.0, 1.0), v(10.0, 1.0)).is_none());
+        assert!(seg_cross(v(0.0, 0.0), v(3.0, 0.0), v(4.0, -2.0), v(4.0, 6.0)).is_none());
+    }
 
     /// A strip from `a` to `b`, `w` m wide, as two triangles.
     fn strip(a: DVec2, b: DVec2, w: f64) -> [[DVec2; 3]; 2] {

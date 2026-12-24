@@ -453,8 +453,10 @@ impl Editor {
                         s += &format!(" · {:.0}°", back.angle_to(side).abs().to_degrees());
                     }
                 }
-                if h.1.is_some() {
-                    s += &format!(" · {}", tr("on the road's edge", "на краю дороги"));
+                match h.1.len() {
+                    0 => {}
+                    1 => s += &format!(" · {}", tr("on the road's edge", "на краю дороги")),
+                    _ => s += &format!(" · {}", tr("on the corner of road edges", "в углу краёв дорог")),
                 }
             }
             return Some(format!("{s} · {}", tr("first corner or Enter: lay it, Esc: take a corner back", "первый угол или Enter: уложить, Esc: убрать угол")));

@@ -261,8 +261,8 @@ impl Editor {
                 } else {
                     self.poly_pts.push(c);
                     // (a surface's corner keeps the road edge it took hold of)
-                    let edge = self.poly_look.as_ref().and(self.poly_hover.as_ref()).and_then(|h| h.1.clone());
-                    self.poly_edges.resize(self.poly_pts.len() - 1, None);
+                    let edge = self.poly_look.as_ref().and(self.poly_hover.as_ref()).map(|h| h.1.clone()).unwrap_or_default();
+                    self.poly_edges.resize(self.poly_pts.len() - 1, Vec::new());
                     self.poly_edges.push(edge);
                 }
             }

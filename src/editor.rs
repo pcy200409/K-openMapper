@@ -821,12 +821,13 @@ pub struct Editor {
     pub poly_settings: crate::makers::Settings,
     pub poly_request: Option<Vec<DVec3>>,
     /// The polygon is a surface of this look (Draw a surface): its corners take hold of the
-    /// road edges near them (`poly_edges`, one for each corner), it follows an edge's bends
-    /// between two corners on it, and it is cut back to the roads' edges.
+    /// road edges near them (`poly_edges`, one for each corner: none, an edge, or the two
+    /// whose corner it is on), it follows an edge's bends between two corners on it, turns
+    /// the corner of two edges crossing between them, and is cut back to the roads' edges.
     pub poly_look: Option<surface_fill::Look>,
-    pub poly_edges: Vec<Option<surface_fill::EdgeRef>>,
-    /// Where the next corner of the surface goes, and the edge it holds there.
-    pub poly_hover: Option<(DVec3, Option<surface_fill::EdgeRef>)>,
+    pub poly_edges: Vec<Vec<surface_fill::EdgeRef>>,
+    /// Where the next corner of the surface goes, and the edges it holds there.
+    pub poly_hover: Option<(DVec3, Vec<surface_fill::EdgeRef>)>,
     /// A finished surface outline waiting for the app to lay it.
     pub surface_request: Option<(Vec<DVec2>, surface_fill::Look)>,
     /// The pictures of the roads offered in the menu, read once for the place clicked.

@@ -519,7 +519,8 @@ impl Editor {
         self.poly_request = Some(std::mem::take(&mut self.poly_pts));
     }
 
-    /// Where the next corner of a surface goes: on the road edge near the cursor, if one is.
+    /// Where the next corner of a surface goes: on the road edge near the cursor, or the
+    /// corner two make, if one is.
     pub(super) fn poly_hover_update(&mut self, assets: &mut Assets) {
         self.poly_hover = None;
         if !(self.tool == Tool::Objects && self.poly_draw && self.poly_look.is_some()) {
@@ -527,10 +528,8 @@ impl Editor {
         }
         let Some(c) = self.cursor else { return };
         let within = self.close_radius().clamp(0.75, 6.0);
-        self.poly_hover = Some(match self.surface_edge_near(assets, c.truncate(), within) {
-            Some((e, q)) => (q.extend(self.doc.as_ref().map_or(c.z, |d| d.ground(q))), Some(e)),
-            None => (c, None),
-        });
+        let (q, held) = self.surface_hold_near(assets, c.truncate(), within);
+        self.poly_hover = Some(if held.is_empty() { (c, held) } else { (q.extend(self.doc.as_ref().map_or(c.z, |d| d.ground(q))), held) });
     }
 
     pub(super) fn close_radius(&self) -> f64 {
